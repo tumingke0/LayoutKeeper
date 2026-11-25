@@ -5,7 +5,7 @@ import Foundation
 /// A button on a user-facing notice. Shown as a macOS notification action; the identifier is stable so a category
 /// (the fixed set of buttons macOS knows about) can be registered before the notification is posted.
 public enum NoticeAction: String, CaseIterable, Sendable {
-    case view, retry, restoreNow, undo, openMissionControl, openSettings, saveNow
+    case view, retry, restoreNow, undo, openMissionControl, openSettings, saveNow, removeLeftoverSpaces
     public var title: String {
         switch self {
         case .view: return lk("查看")
@@ -15,6 +15,7 @@ public enum NoticeAction: String, CaseIterable, Sendable {
         case .openMissionControl: return lk("打开调度中心")
         case .openSettings: return lk("打开设置")
         case .saveNow: return lk("现在保存")
+        case .removeLeftoverSpaces: return lk("删除")
         }
     }
     static let prefix="lk.action."
@@ -52,7 +53,7 @@ public enum NoticeRouting {
     /// A set not listed here is registered on first use.
     public static let knownActionSets: [[NoticeAction]]=[
         [], [.view], [.retry,.view], [.restoreNow,.view], [.undo,.view], [.retry,.undo,.view],
-        [.restoreNow], [.undo], [.openMissionControl], [.openSettings], [.saveNow]
+        [.restoreNow], [.undo], [.openMissionControl], [.openSettings], [.saveNow], [.removeLeftoverSpaces]
     ]
     /// macOS times the banner itself (about 5 s). A notice with a duration is removed from Notification Center after
     /// max(duration, this), so its buttons (e.g. Undo) don't outlive the moment, like the old in-app notice.

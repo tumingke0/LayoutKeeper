@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 LayoutKeeper contributors
+import Foundation
+
+/// 0.6.18: desktops a monitor left on the built-in display.
+///
+/// When an external monitor goes away, macOS moves its desktops to the built-in display and gives them back when the
+/// same monitor returns. With two different monitors (office / home) the other monitor's desktops stay on the built-in
+/// display, and after a shared-mode restore they are empty. LayoutKeeper remembers each such batch and, once another
+/// monitor is attached and restored, asks once whether to delete it. Nothing is deleted without the user's click.
+///
+/// A batch is deleted whole or not at all: deleting only some of a monitor's desktops would renumber the rest when that
+/// monitor returns, and the saved layout refers to desktops by position. With the whole batch gone the monitor comes back
+/// with one fresh desktop and the usual auto-add + restore puts everything in place.
+/// This is separate from the hidden unplug-time removal (`AutoSpaces.removeAvailable`), which stays forced off.
+public struct LeftoverSpaceRef: Codable, Equatable, Sendable {
+    public var id: UInt64
+    /// Survives logouts and restarts (ids are reused); nil when macOS did not report one.
+    public var uuid: String?
+    public init(id: UInt64,uuid: String?) { self.id=id; self.uuid=uuid }
+}
+
+public struct LeftoverBatch: Codable, Equatable, Sendable {
+    public var id: String
+    /// Runtime UUID of the monitor that left these desktops (not a serial number).
+    public var displayToken: String
+    public var unpluggedAt: Date
+    /// In the order they sit on the built-in display.
+    public var spaces: [LeftoverSpaceRef]
+    /// `LeftoverSpaces.bootTime()` when recorded; ids are only trusted within the same boot.
+    public var bootTime: Double
+    /// The user closed the notice for this batch: never ask about it again.
+    public var dismissed: Bool
+    public init(id: String=UUID().uuidString,displayToken: String,unpluggedAt: Date,spaces: [LeftoverSpaceRef],bootTime: Double,dismissed: Bool=false) {
+        self.id=id; self.displayToken=displayToken; self.unpluggedAt=unpluggedAt; self.spaces=spaces; self.bootTime=bootTime; self.dismissed=dismissed
+    }
+}
+
+public struct LeftoverStore: Codable, Equatable, Sendable {
+    public var version=1
+    public var batches: [LeftoverBatch]=[]
+    public init(batches: [LeftoverBatch]=[]) { self.batches=batches }
+}
+
+/// Why a batch is not offered (or not deleted). `description` is for the restore log, `userText` for a notice.
+public enum LeftoverSkip: Error, Equatable, CustomStringConvertible, Sendable {
+    case sameDisplay, dismissed, fullScreen, changed, notAtEnd, wouldLeaveNone, tooMany(Int)
+    case occupancyUnknown, hasWindows([Int]), minimizedUnknown(Int?), active(Int)
+    public var description: String {
+        switch self {
+        case .sameDisplay: return "same monitor is attached (macOS gives these desktops back)"
+        case .dismissed: return "user closed the notice for this batch"
+        case .fullScreen: return "a full-screen or split-view Space is open"
+        case .changed: return "desktops changed since the unplug"
+        case .notAtEnd: return "not at the end of the built-in display (the user moved or added desktops)"
+        case .wouldLeaveNone: return "the built-in display would have no desktop left"
+        case .tooMany(let n): return "\(n) desktops, over the per-run limit"
+        case .occupancyUnknown: return "window locations unreadable"
+        case .hasWindows(let p): return "desktop \(p.map(String.init).joined(separator:",")) on the built-in display has windows"
+        case .minimizedUnknown(let n): return n.map{ "\($0) minimized window(s) without a known desktop" } ?? "minimized windows unreadable"
+        case .active(let p): return "desktop \(p) on the built-in display is the current one"
+        }
+    }
+    /// Worth checking again a little later in the same attach (the user may close a window or switch desktops).
+    public var transient: Bool {
+        switch self {
+        case .fullScreen,.occupancyUnknown,.hasWindows,.minimizedUnknown,.active: return true
+        default: return false
+        }
+    }
+    public var userText: String {
+        switch self {
+        case .fullScreen: return AutoSpaces.Blocker.fullScreenActive.description
+        case .hasWindows: return lk("桌面里有窗口，不删")
+        case .active: return lk("要删的桌面正在使用")
+        case .occupancyUnknown,.minimizedUnknown: return lk("读不到窗口所在桌面")
+        default: return lk("桌面已变化")
+        }
+    }
+}
+
+public struct LeftoverPlan: Equatable, Sendable {
+    public var batchID: String
+    /// Built-in Space ids to delete, in display order.
+    public var ids: [UInt64]
+    /// The built-in display's current desktop before deleting, to return to afterwards.
+    public var activeBuiltIn: UInt64?
+}
+
+public enum LeftoverSpaces {
+    public static let maxBatches=3
+    public static let fileName="leftover-spaces.json"
+
+    /// Seconds since 1970 of the last boot (kern.boottime); 0 when unreadable.
+    public static func bootTime() -> Double {
+        var tv=timeval(); var size=MemoryLayout<timeval>.stride
+        var mib: [Int32]=[CTL_KERN,KERN_BOOTTIME]
+        guard sysctl(&mib,2,&tv,&size,nil,0)==0 else { return 0 }
+        return Double(tv.tv_sec)+Double(tv.tv_usec)/1_000_000
+    }
+    static func sameBoot(_ a: Double,_ b: Double) -> Bool { a>0 && b>0 && abs(a-b)<2 }
+
+    /// The batch an unplug produced: ordinary built-in Spaces that were on the external display just before.
+    public static func makeBatch(before: SpaceCensus,after spaces: [Space],builtInToken: String,displayToken: String,at date: Date,bootTime: Double) -> LeftoverBatch? {
+        let was=Set(before.external), own=Set(before.builtIn)
+        let moved=spaces.filter{ $0.displayToken==builtInToken && $0.kind == .ordinary && was.contains($0.id) && !own.contains($0.id) }
+        guard !moved.isEmpty else { return nil }
+        return LeftoverBatch(displayToken:displayToken,unpluggedAt:date,spaces:moved.map{ LeftoverSpaceRef(id:$0.id,uuid:$0.uuid) },bootTime:bootTime)
+    }
+    /// Adds a batch: replaces an older batch of the same monitor, keeps at most `maxBatches` (newest).
+    public static func record(_ batch: LeftoverBatch,in store: LeftoverStore) -> LeftoverStore {
+        var s=store
+        let mine=Set(batch.spaces.map(\.id))
+        s.batches.removeAll{ $0.displayToken==batch.displayToken }
+        for i in s.batches.indices where s.batches[i].bootTime==batch.bootTime { s.batches[i].spaces.removeAll{ mine.contains($0.id) } }
+        s.batches.removeAll{ $0.spaces.isEmpty }
+        s.batches.append(batch)
+        if s.batches.count>maxBatches { s.batches.removeFirst(s.batches.count-maxBatches) }
+        return s
+    }
+    /// Where a remembered desktop is now: by uuid when known, else by id within the same boot only.
+    public static func resolve(_ ref: LeftoverSpaceRef,batchBoot: Double,in spaces: [Space],bootTime: Double) -> Space? {
+        if let u=ref.uuid { return spaces.first{ $0.uuid==u } }
+        guard sameBoot(batchBoot,bootTime) else { return nil }
+        return spaces.first{ $0.id==ref.id }
+    }
+    /// Keeps the store in step with the system: a batch whose desktops are back on an external display was reclaimed by
+    /// its monitor (dropped); desktops that no longer exist were deleted outside LayoutKeeper (dropped one by one).
+    /// Ids are refreshed from uuids after a restart. Returns the new store and one log note per change.
+    public static func prune(_ store: LeftoverStore,spaces: [Space],builtInToken: String,bootTime: Double) -> (store: LeftoverStore,notes: [String]) {
+        var out=LeftoverStore(), notes=[String]()
+        out.version=store.version
+        for var b in store.batches {
+            let tag="batch \(RestoreLog.d(b.displayToken))"
+            if !sameBoot(b.bootTime,bootTime) && b.spaces.contains(where:{ $0.uuid == nil }) { notes.append("\(tag) dropped: restarted and desktops have no uuid"); continue }
+            var kept=[LeftoverSpaceRef](), reclaimed=false, gone=0
+            for ref in b.spaces {
+                guard let s=resolve(ref,batchBoot:b.bootTime,in:spaces,bootTime:bootTime) else { gone+=1; continue }
+                if s.displayToken != builtInToken { reclaimed=true; break }
+                kept.append(LeftoverSpaceRef(id:s.id,uuid:ref.uuid ?? s.uuid))
+            }
+            if reclaimed { notes.append("\(tag) reclaimed: its desktops are on an external display again"); continue }
+            if gone>0 { notes.append("\(tag): \(gone) gone (deleted outside LayoutKeeper)") }
+            if kept.isEmpty { notes.append("\(tag) dropped: no desktop left"); continue }
+            if kept != b.spaces { b.spaces=kept }
+            b.bootTime=kept.allSatisfy{ $0.uuid != nil } ? bootTime : b.bootTime
+            out.batches.append(b)
+        }
+        return (out,notes)
+    }
+    /// Whether `batch` may be offered for deletion now. All of it or nothing (see the type comment).
+    /// `occupied`: Spaces holding a window (nil = unreadable). `minimizedUnknown`: minimized windows whose desktop is unknown (nil = unreadable).
+    public static func plan(_ batch: LeftoverBatch,spaces: [Space],builtInToken: String,externalToken: String?,occupied: Set<UInt64>?,minimizedUnknown: Int?,bootTime: Double,ignoreDismissed: Bool=false) -> Result<LeftoverPlan,LeftoverSkip> {
+        if batch.dismissed && !ignoreDismissed { return .failure(.dismissed) }
+        if let externalToken,externalToken.caseInsensitiveCompare(batch.displayToken) == .orderedSame { return .failure(.sameDisplay) }
+        if AutoSpaces.fullScreenActive(spaces) { return .failure(.fullScreen) }
+        var ids=[UInt64]()
+        for ref in batch.spaces {
+            guard let s=resolve(ref,batchBoot:batch.bootTime,in:spaces,bootTime:bootTime),s.displayToken==builtInToken,s.kind == .ordinary else { return .failure(.changed) }
+            ids.append(s.id)
+        }
+        guard !ids.isEmpty,Set(ids).count==ids.count else { return .failure(.changed) }
+        let builtIn=spaces.filter{ $0.displayToken==builtInToken && $0.kind == .ordinary }
+        let order=builtIn.map(\.id)
+        guard order.count>ids.count else { return .failure(.wouldLeaveNone) }
+        guard Set(order.suffix(ids.count))==Set(ids) else { return .failure(.notAtEnd) }
+        guard ids.count<=AutoSpaces.maxPerRun else { return .failure(.tooMany(ids.count)) }
+        guard let occupied else { return .failure(.occupancyUnknown) }
+        let busy=order.enumerated().filter{ ids.contains($0.element) && occupied.contains($0.element) }.map{ $0.offset+1 }
+        guard busy.isEmpty else { return .failure(.hasWindows(busy)) }
+        guard let minimizedUnknown else { return .failure(.minimizedUnknown(nil)) }
+        guard minimizedUnknown==0 else { return .failure(.minimizedUnknown(minimizedUnknown)) }
+        if let i=order.firstIndex(where:{ id in ids.contains(id) && builtIn.first{ $0.id==id }?.active == true }) { return .failure(.active(i+1)) }
+        let sorted=order.filter{ ids.contains($0) }
+        return .success(LeftoverPlan(batchID:batch.id,ids:sorted,activeBuiltIn:builtIn.first(where:\.active)?.id))
+    }
+    public static func load(from url: URL) -> LeftoverStore {
+        guard let data=try? Data(contentsOf:url) else { return LeftoverStore() }
+        let d=JSONDecoder(); d.dateDecodingStrategy = .iso8601
+        guard let s=try? d.decode(LeftoverStore.self,from:data),s.version==1 else { return LeftoverStore() }
+        return s
+    }
+    public static func save(_ store: LeftoverStore,to url: URL) throws {
+        try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
+        let e=JSONEncoder(); e.dateEncodingStrategy = .iso8601; e.outputFormatting=[.prettyPrinted,.sortedKeys]
+        try e.encode(store).write(to:url,options:.atomic)
+    }
+}

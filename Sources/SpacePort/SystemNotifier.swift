@@ -22,6 +22,8 @@ struct UserNotice {
     var open: (() -> Void)?=nil
     /// Called once when the notice goes away (clicked, an action, swiped away, replaced or expired).
     var onDismiss: (() -> Void)?=nil
+    /// Called only when the user closes the notification (the × or a swipe), not when it is replaced or expires.
+    var onUserDismiss: (() -> Void)?=nil
 }
 
 /// Posts `UserNotice`s through UNUserNotificationCenter. One notice at a time, like the old in-app notice: a new one
@@ -166,6 +168,7 @@ final class SystemNotifier: NSObject, UNUserNotificationCenterDelegate {
         switch action {
         case UNNotificationDismissActionIdentifier:
             finishCurrent(removeDelivered:false)
+            cur.notice.onUserDismiss?()
         case UNNotificationDefaultActionIdentifier:
             finishCurrent(removeDelivered:false)
             (cur.notice.open ?? showMain)()

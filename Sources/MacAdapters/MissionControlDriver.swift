@@ -12,7 +12,7 @@ import LayoutCore
 /// AXButton per Space (action "AXRemoveDesktop" = the hover × button).
 public final class MissionControlDriver {
     public enum Failure: Error, CustomStringConvertible {
-        case notTrusted, dockMissing, didNotOpen, displayNotFound, addButtonMissing, listMissing, removeUnsupported, axError(Int32)
+        case notTrusted, dockMissing, didNotOpen, displayNotFound, addButtonMissing, listMissing, removeUnsupported, pressUnsupported, axError(Int32)
         /// Every try of `MissionControlOpening.attempts` was made and Mission Control never showed its desks.
         case didNotOpenAfter(tried: [MissionControlOpening.Method],ctrlUpEnabled: Bool)
         public var description: String {
@@ -24,6 +24,7 @@ public final class MissionControlDriver {
             case .addButtonMissing: return lk("调度中心里找不到「+」按钮")
             case .listMissing: return lk("调度中心里找不到桌面列表")
             case .removeUnsupported: return lk("这个系统版本的调度中心不支持关闭桌面")
+            case .pressUnsupported: return lk("调度中心里的桌面不能点选")
             case .axError(let e): return lk("辅助功能调用失败（%@）", "\(e)")
             case .didNotOpenAfter(let tried,let ctrlUp): return MissionControlOpening.failureText(tried:tried,ctrlUpEnabled:ctrlUp)
             }
@@ -166,6 +167,14 @@ public final class MissionControlDriver {
         guard e == .success else { throw Failure.axError(e.rawValue) }
     }
 
+    /// Clicks a desk thumbnail: Mission Control switches that display to the desk and closes.
+    /// Throws `pressUnsupported` when the button offers no AXPress (nothing is done then).
+    public func press(button: AXUIElement) throws {
+        guard Self.actions(button).contains(kAXPressAction as String) else { throw Failure.pressUnsupported }
+        let e=AXUIElementPerformAction(button,kAXPressAction as CFString)
+        guard e == .success else { throw Failure.axError(e.rawValue) }
+    }
+
     /// Read-only: opens Mission Control, waits until it is laid out, dumps the whole Dock AX tree while it stays open, then closes it.
     public func inspect() -> String {
         var lines=["macOS \(ProcessInfo.processInfo.operatingSystemVersionString)","trusted=\(AXIsProcessTrusted())"]
@@ -203,5 +212,31 @@ public enum SpaceOccupancy {
             if ids.count==1 { result.insert(ids[0]) }   // windows on all Spaces don't pin one
         }
         return result
+    }
+    private typealias GetWindow = @convention(c) (AXUIElement, UnsafeMutablePointer<UInt32>) -> Int32
+    private static let getWindow: GetWindow? = {
+        guard let library=dlopen(nil,RTLD_LAZY), let symbol=dlsym(library,"_AXUIElementGetWindow") else { return nil }
+        return unsafeBitCast(symbol,to:GetWindow.self)
+    }()
+    /// Minimized windows of regular apps whose desktop SkyLight can't tell (no single Space). Such a window could be on a
+    /// desktop that looks empty, so callers treat any count above 0 as "maybe occupied". nil: Accessibility unavailable.
+    /// Read only; each app gets a short AX timeout so a hung app can't stall the check for long. Call off the main thread.
+    public static func minimizedWithoutSpace(spaces backend: ReadOnlySpaces,timeout: Float=0.25) -> Int? {
+        guard AXIsProcessTrusted(),let getWindow else { return nil }
+        let me=ProcessInfo.processInfo.processIdentifier
+        var count=0
+        for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular && app.processIdentifier != me {
+            let element=AXUIElementCreateApplication(app.processIdentifier)
+            _=AXUIElementSetMessagingTimeout(element,timeout)
+            var value: AnyObject?
+            guard AXUIElementCopyAttributeValue(element,kAXWindowsAttribute as CFString,&value) == .success,let windows=value as? [AXUIElement] else { continue }
+            for w in windows {
+                var m: AnyObject?
+                guard AXUIElementCopyAttributeValue(w,kAXMinimizedAttribute as CFString,&m) == .success,(m as? Bool)==true else { continue }
+                var id: UInt32=0
+                guard getWindow(w,&id)==0,id>0,let ids=try? backend.membership(windowID:id),ids.count==1 else { count+=1; continue }
+            }
+        }
+        return count
     }
 }

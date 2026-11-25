@@ -127,3 +127,87 @@ enum AddRemoveSpaceTest {
         if !done { L("TIMEOUT") }
     }
 }
+
+/// Developer-only (LAYOUTKEEPER_DEV_SPACE_TEST=1 --test-leftover-cleanup <out> [--ask]): the leftover-desktop flow without
+/// unplugging. Adds one desktop at the end of the built-in display, records it as a batch of a made-up monitor in a temporary
+/// store next to <out>, then runs the real check and delete (with the switch back). Without --ask the delete is confirmed
+/// automatically; with --ask the real notification is posted and the user clicks 删除 (needs no other LayoutKeeper running).
+/// --switch-test (without --ask) afterwards switches the built-in display to another desktop and back through Mission Control.
+/// Only the desktop it added can be deleted: if the plan refuses, it is removed with the plain remover and the reason logged.
+enum LeftoverCleanupTest {
+    static func run(out: URL,ask: Bool,switchTest: Bool=false) {
+        var log=[String](); let t0=Date()
+        func L(_ s: String) { log.append(String(format:"%7.3f ",Date().timeIntervalSince(t0))+s); try? log.joined(separator:"\n").write(to:out,atomically:true,encoding:.utf8) }
+        let spaces=ReadOnlySpaces(); let runner=AutoSpacesRunner(spaces:spaces)
+        let tokens=LeftoverSpacesController.displayTokens()
+        L("trusted=\(AXIsProcessTrusted()) builtIn=\(tokens.builtIn != nil) external=\(tokens.external.map{ RestoreLog.d($0) } ?? "-") ask=\(ask)")
+        guard AXIsProcessTrusted(),let builtIn=tokens.builtIn,tokens.external != nil else { L("ABORT: needs Accessibility, the built-in display and exactly one external display"); return }
+        if ask,NSRunningApplication.runningApplications(withBundleIdentifier:Bundle.main.bundleIdentifier ?? "").count>1 { L("ABORT: --ask needs every other LayoutKeeper to be quit (notification clicks would go to it)"); return }
+        func read() -> (bi: [Space],ext: [Space],all: [Space])? {
+            guard let all=try? spaces.spaces(displays:MacEnvironment.displays()) else { return nil }
+            return (all.filter{ $0.displayToken==builtIn && $0.kind == .ordinary },all.filter{ $0.displayToken != builtIn && $0.kind == .ordinary },all)
+        }
+        guard let before=read() else { L("ABORT: Spaces unreadable"); return }
+        func desc(_ list: [Space]) -> String { list.map{ "\($0.id)\($0.active ? "*" : "")" }.joined(separator:",") }
+        L("before: builtIn=[\(desc(before.bi))] external=[\(desc(before.ext))]")
+        guard !AutoSpaces.fullScreenActive(before.all) else { L("ABORT: full-screen Space active"); return }
+        let storeURL=out.deletingPathExtension().appendingPathExtension("store.json")
+        try? FileManager.default.removeItem(at:storeURL)
+        let notifier=SystemNotifier()
+        if ask { notifier.log={ L("notifier: \($0)") }; notifier.start() }
+        let controller=LeftoverSpacesController(env:.init(spaces:spaces,runner:{ runner },storeURL:storeURL,log:{ L($0) },
+            notify:{ n in L("notice: \(n.title)\(n.actions.isEmpty ? "" : " [\(n.actions.map{ $0.kind.title }.joined(separator:","))]")"); if ask { notifier.show(n) } },
+            blocked:{ nil }))
+        var done=false, added: UInt64?
+        func finish() {
+            if let id=added,let now=read(),now.bi.contains(where:{ $0.id==id }) {
+                L("test desktop \(id) still there: removing it with the plain remover")
+                var cleaned=false
+                runner.remove(ids:[id],token:builtIn) { r in L("cleanup: \(r)"); cleaned=true }
+                let end=Date().addingTimeInterval(30)
+                while !cleaned && Date()<end { RunLoop.main.run(until:Date().addingTimeInterval(0.1)) }
+            }
+            if let end=read() {
+                L("final: builtIn=[\(desc(end.bi))] external=[\(desc(end.ext))]")
+                let same=end.bi.map(\.id)==before.bi.map(\.id) && end.ext.map(\.id)==before.ext.map(\.id)
+                let activeSame=end.bi.first(where:\.active)?.id==before.bi.first(where:\.active)?.id
+                L(same ? "PASS: desktops identical to before" : "MISMATCH: desktops differ from before")
+                L(activeSame ? "PASS: built-in current desktop is the same as before" : "NOTE: built-in current desktop changed")
+            }
+            done=true
+        }
+        runner.add(count:1,token:builtIn) { r in
+            L("add on built-in: \(r)")
+            guard case .success=r,let mid=read(),let new=mid.bi.first(where:{ s in !before.bi.contains{ $0.id==s.id } }) else { L("cannot identify the new desktop; nothing else is touched"); finish(); return }
+            added=new.id
+            L("after add: builtIn=[\(desc(mid.bi))] new=\(new.id) uuid=\(new.uuid != nil)")
+            let batch=LeftoverBatch(displayToken:"dev-test-display",unpluggedAt:Date(),spaces:[LeftoverSpaceRef(id:new.id,uuid:new.uuid)],bootTime:LeftoverSpaces.bootTime())
+            controller.injectForTest(batch)
+            if ask {
+                L("posting the real check; click 删除 on the notification (waiting up to 120 s)")
+                controller.check(reason:"dev test")
+                let end=Date().addingTimeInterval(120)
+                while Date()<end {
+                    RunLoop.main.run(until:Date().addingTimeInterval(0.2))
+                    if let now=read(),!now.bi.contains(where:{ $0.id==new.id }),!runner.running { break }
+                }
+                Thread.sleep(forTimeInterval:0.5)
+                finish()
+            } else {
+                controller.confirmed(batchID:batch.id,via:"dev test") { ok in
+                    L("controller delete ok=\(ok)")
+                    // --switch-test: also try the thumbnail click on its own: to another built-in desktop and back.
+                    guard switchTest,let now=read(),let original=now.bi.first(where:\.active)?.id,let other=now.bi.first(where:{ !$0.active })?.id else { finish(); return }
+                    runner.switchTo(id:other,token:builtIn) { r1 in
+                        L("switch to \(other): \(r1)")
+                        runner.switchTo(id:original,token:builtIn) { r2 in L("switch back to \(original): \(r2)"); finish() }
+                    }
+                }
+            }
+        }
+        let deadline=Date().addingTimeInterval(200)
+        while !done && Date()<deadline { RunLoop.main.run(until:Date().addingTimeInterval(0.1)) }
+        if !done { L("TIMEOUT"); finish() }
+        try? FileManager.default.removeItem(at:storeURL)
+    }
+}

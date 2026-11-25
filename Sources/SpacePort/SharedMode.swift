@@ -189,6 +189,10 @@ final class SharedSpaceWatcher {
     private var timer: Timer?
     private(set) var last: SpaceCensus?
     private var lastPhysicalCount = -1
+    /// Runtime UUID of the single external display seen at the last tick (the monitor an unplug is about).
+    private var lastExternalToken: String?
+    /// Prune leftover batches once the census has been stable for one tick after a change (and at start).
+    private var pruneNeeded=true
     static let interval: TimeInterval=4
     func start(model: Model) {
         self.model=model
@@ -216,7 +220,12 @@ final class SharedSpaceWatcher {
         guard let now=census() else { model.logRestore("space-watch: census unreadable"); return }
         let previous=last
         last=now
+        let leavingToken=lastExternalToken
+        if now.externalCount==1,let t=model.externalDisplayToken { lastExternalToken=t }
         guard let previous else { return }
+        if previous == now {
+            if pruneNeeded { pruneNeeded=false; model.leftoverSpaces.prune(reason:"space-watch") }
+        } else { pruneNeeded=true }
         if previous != now { model.logRestore("space-watch: census changed ext \(previous.externalCount)→\(now.externalCount) external \(previous.external)→\(now.external) builtIn \(previous.builtIn)→\(now.builtIn)") }
         if previous.externalCount>0 && now.externalCount==0 {
             model.pendingSpacesNeeded=nil
@@ -229,6 +238,8 @@ final class SharedSpaceWatcher {
                 // the desktops the saved layout refers to. Removal itself is forced off (see tryAutoRemoveSpaces).
                 model.logRestore("space-watch: unplug settled, migratedToBuiltIn=\(moved) notice=suppressed")
                 if moved>0 { _=model.tryAutoRemoveSpaces(before:previous,after:after) }
+                // 0.6.18: remember them; deleting is only ever offered after another monitor is attached (LeftoverSpacesUI).
+                if moved>0 { model.leftoverSpaces.recordUnplug(before:previous,displayToken:leavingToken) }
             }
             return
         }

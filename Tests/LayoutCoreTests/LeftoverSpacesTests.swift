@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 LayoutKeeper contributors
+import XCTest
+@testable import LayoutCore
+
+/// 0.6.18: desktops a monitor leaves on the built-in display. Ids follow the 11-24 log (office unplug at 19:00, home attach at 20:59).
+final class LeftoverSpacesTests: XCTestCase {
+    let B="BUILTIN", HOME="HOME-DISPLAY", OFFICE="OFFICE-DISPLAY", boot=1_000_000.0
+    func sp(_ id: UInt64,_ d: String,active: Bool=false,uuid: String?=nil,kind: SpaceKind = .ordinary) -> Space {
+        Space(id:id,displayToken:d,kind:kind,active:active,uuid:uuid ?? "U\(id)")
+    }
+    /// Built-in [25,26,39,167] plus the office desktops 188,165,164,163; home display attached with 5 desktops.
+    func homeAttached(activeBuiltIn: UInt64=25,extra: [Space]=[]) -> [Space] {
+        [25,26,39,167,188,165,164,163].map{ sp($0,B,active:$0==activeBuiltIn) } + [279,282,283,284,285].map{ sp($0,HOME,active:$0==283) } + extra
+    }
+    func officeBatch() -> LeftoverBatch {
+        LeftoverBatch(id:"b1",displayToken:OFFICE,unpluggedAt:Date(timeIntervalSince1970:0),spaces:[188,165,164,163].map{ LeftoverSpaceRef(id:$0,uuid:"U\($0)") },bootTime:boot)
+    }
+
+    func testMakeBatchFromUnplug() {
+        let before=SpaceCensus(external:[260,188,165,164,163],builtIn:[25,26,39,167],externalCount:1)
+        let after=[25,26,39,167,188,165,164,163].map{ sp($0,B) }
+        let b=LeftoverSpaces.makeBatch(before:before,after:after,builtInToken:B,displayToken:OFFICE,at:Date(),bootTime:boot)
+        XCTAssertEqual(b?.spaces.map(\.id),[188,165,164,163])   // 260 (the first desktop) was not moved
+        XCTAssertEqual(b?.spaces.map(\.uuid),["U188","U165","U164","U163"])
+        XCTAssertEqual(b?.displayToken,OFFICE)
+        XCTAssertNil(LeftoverSpaces.makeBatch(before:before,after:[25,26,39,167].map{ sp($0,B) },builtInToken:B,displayToken:OFFICE,at:Date(),bootTime:boot))
+    }
+    func testRecordReplacesSameMonitorAndCaps() {
+        var s=LeftoverStore()
+        s=LeftoverSpaces.record(officeBatch(),in:s)
+        var again=officeBatch(); again.id="b2"; again.spaces=[LeftoverSpaceRef(id:300,uuid:"U300")]
+        s=LeftoverSpaces.record(again,in:s)
+        XCTAssertEqual(s.batches.map(\.id),["b2"])
+        for i in 0..<5 { s=LeftoverSpaces.record(LeftoverBatch(id:"x\(i)",displayToken:"D\(i)",unpluggedAt:Date(),spaces:[LeftoverSpaceRef(id:UInt64(400+i),uuid:nil)],bootTime:boot),in:s) }
+        XCTAssertEqual(s.batches.map(\.id),["x2","x3","x4"])
+    }
+
+    func testPlanOffersWholeEmptyBatchOnAnotherMonitor() {
+        let r=LeftoverSpaces.plan(officeBatch(),spaces:homeAttached(),builtInToken:B,externalToken:HOME,occupied:[25,279,283],minimizedUnknown:0,bootTime:boot)
+        XCTAssertEqual(r,.success(LeftoverPlan(batchID:"b1",ids:[188,165,164,163],activeBuiltIn:25)))
+    }
+    func testPlanSkips() {
+        let spaces=homeAttached()
+        func plan(_ b: LeftoverBatch?=nil,spaces s: [Space]?=nil,ext: String?="HOME-DISPLAY",occ: Set<UInt64>?=[],min: Int?=0,bootTime: Double?=nil) -> Result<LeftoverPlan,LeftoverSkip> {
+            LeftoverSpaces.plan(b ?? officeBatch(),spaces:s ?? spaces,builtInToken:B,externalToken:ext,occupied:occ,minimizedUnknown:min,bootTime:bootTime ?? boot)
+        }
+        XCTAssertEqual(plan(ext:OFFICE),.failure(.sameDisplay))
+        XCTAssertEqual(plan(ext:"office-display"),.failure(.sameDisplay))   // display UUIDs compare case-insensitively
+        var dismissed=officeBatch(); dismissed.dismissed=true
+        XCTAssertEqual(plan(dismissed),.failure(.dismissed))
+        XCTAssertEqual(LeftoverSpaces.plan(dismissed,spaces:spaces,builtInToken:B,externalToken:HOME,occupied:[],minimizedUnknown:0,bootTime:boot,ignoreDismissed:true).map(\.ids),.success([188,165,164,163]))
+        XCTAssertEqual(plan(spaces:spaces+[sp(900,HOME,kind:.fullScreenOrSplit)]),.failure(.fullScreen))
+        // One desktop with a window: the whole batch stays (deleting part of it would renumber the rest).
+        XCTAssertEqual(plan(occ:[164]),.failure(.hasWindows([7])))
+        XCTAssertEqual(plan(occ:nil),.failure(.occupancyUnknown))
+        XCTAssertEqual(plan(min:2),.failure(.minimizedUnknown(2)))
+        XCTAssertEqual(plan(min:nil),.failure(.minimizedUnknown(nil)))
+        XCTAssertEqual(plan(spaces:homeAttached(activeBuiltIn:165)),.failure(.active(6)))
+        // The user deleted one: no longer the recorded batch.
+        XCTAssertEqual(plan(spaces:spaces.filter{ $0.id != 164 }),.failure(.changed))
+        // A desktop the user added after them: they are not the last ones any more.
+        XCTAssertEqual(plan(spaces:spaces+[sp(999,B)]),.failure(.notAtEnd))
+        // The built-in display must keep at least one desktop.
+        let only=[188,165,164,163].map{ sp($0,B) }+[sp(279,HOME,active:true)]
+        XCTAssertEqual(plan(spaces:only),.failure(.wouldLeaveNone))
+        var big=officeBatch(); big.spaces=(500..<507).map{ LeftoverSpaceRef(id:$0,uuid:"U\($0)") }
+        XCTAssertEqual(plan(big,spaces:[sp(25,B,active:true)]+(500..<507).map{ sp($0,B) }),.failure(.tooMany(7)))
+        // Back on an external display (macOS gave them back): not planned.
+        XCTAssertEqual(plan(spaces:[25,26].map{ sp($0,B,active:$0==25) }+[188,165,164,163].map{ sp($0,HOME) }),.failure(.changed))
+    }
+    func testPlanUsesUUIDAfterRestart() {
+        // After a restart the ids are new; the uuids still match.
+        let restarted=[4,5,6,7].map{ sp($0,B,active:$0==4) } + zip([8,9,10,11],[188,165,164,163]).map{ sp(UInt64($0.0),B,uuid:"U\($0.1)") } + [sp(12,HOME,active:true)]
+        XCTAssertEqual(LeftoverSpaces.plan(officeBatch(),spaces:restarted,builtInToken:B,externalToken:HOME,occupied:[],minimizedUnknown:0,bootTime:boot+5000).map(\.ids),.success([8,9,10,11]))
+        // Without uuids, ids from another boot are never trusted.
+        var noUUID=officeBatch(); noUUID.spaces=noUUID.spaces.map{ LeftoverSpaceRef(id:$0.id,uuid:nil) }
+        XCTAssertEqual(LeftoverSpaces.plan(noUUID,spaces:homeAttached(),builtInToken:B,externalToken:HOME,occupied:[],minimizedUnknown:0,bootTime:boot+5000),.failure(.changed))
+        XCTAssertEqual(LeftoverSpaces.plan(noUUID,spaces:homeAttached().map{ var s=$0; s.uuid=nil; return s },builtInToken:B,externalToken:HOME,occupied:[],minimizedUnknown:0,bootTime:boot).map(\.ids),.success([188,165,164,163]))
+    }
+
+    func testPruneReclaimedByTheSameMonitor() {
+        // 11-24 09:27: the office display came back and took 188,165,164,163 back.
+        let spaces=[25,26,39,167].map{ sp($0,B) }+[248,188,165,164,163].map{ sp($0,OFFICE) }
+        let r=LeftoverSpaces.prune(LeftoverStore(batches:[officeBatch()]),spaces:spaces,builtInToken:B,bootTime:boot)
+        XCTAssertTrue(r.store.batches.isEmpty)
+        XCTAssertTrue(r.notes[0].contains("reclaimed"))
+    }
+    func testPruneDesktopsDeletedByTheUser() {
+        let some=LeftoverSpaces.prune(LeftoverStore(batches:[officeBatch()]),spaces:homeAttached().filter{ ![164,163].contains($0.id) },builtInToken:B,bootTime:boot)
+        XCTAssertEqual(some.store.batches.first?.spaces.map(\.id),[188,165])
+        XCTAssertTrue(some.notes[0].contains("2 gone"))
+        // 11-24 21:17: the user deleted all four by hand.
+        let all=LeftoverSpaces.prune(LeftoverStore(batches:[officeBatch()]),spaces:homeAttached().filter{ ![188,165,164,163].contains($0.id) },builtInToken:B,bootTime:boot)
+        XCTAssertTrue(all.store.batches.isEmpty)
+        let unchanged=LeftoverSpaces.prune(LeftoverStore(batches:[officeBatch()]),spaces:homeAttached(),builtInToken:B,bootTime:boot)
+        XCTAssertEqual(unchanged.store,LeftoverStore(batches:[officeBatch()]))
+        XCTAssertTrue(unchanged.notes.isEmpty)
+    }
+    func testPruneAfterRestart() {
+        let restarted=[4,5,6,7].map{ sp($0,B) } + zip([8,9,10,11],[188,165,164,163]).map{ sp(UInt64($0.0),B,uuid:"U\($0.1)") }
+        let r=LeftoverSpaces.prune(LeftoverStore(batches:[officeBatch()]),spaces:restarted,builtInToken:B,bootTime:boot+5000)
+        XCTAssertEqual(r.store.batches.first?.spaces.map(\.id),[8,9,10,11])   // ids refreshed from uuids
+        XCTAssertEqual(r.store.batches.first?.bootTime,boot+5000)
+        var noUUID=officeBatch(); noUUID.spaces[0].uuid=nil
+        XCTAssertTrue(LeftoverSpaces.prune(LeftoverStore(batches:[noUUID]),spaces:restarted,builtInToken:B,bootTime:boot+5000).store.batches.isEmpty)
+    }
+    func testStoreRoundTripAndBadFile() throws {
+        let dir=FileManager.default.temporaryDirectory.appendingPathComponent("leftover-\(UUID().uuidString)",isDirectory:true)
+        defer { try? FileManager.default.removeItem(at:dir) }
+        let url=dir.appendingPathComponent("live/"+LeftoverSpaces.fileName)
+        var b=officeBatch(); b.dismissed=true
+        try LeftoverSpaces.save(LeftoverStore(batches:[b]),to:url)
+        XCTAssertEqual(LeftoverSpaces.load(from:url),LeftoverStore(batches:[b]))
+        let text=try String(contentsOf:url,encoding:.utf8)
+        XCTAssertFalse(text.contains("serial"))
+        try "not json".write(to:url,atomically:true,encoding:.utf8)
+        XCTAssertEqual(LeftoverSpaces.load(from:url),LeftoverStore())
+        XCTAssertEqual(LeftoverSpaces.load(from:dir.appendingPathComponent("missing.json")),LeftoverStore())
+    }
+    func testSkipTextsAndTransience() {
+        XCTAssertTrue(LeftoverSkip.hasWindows([5]).transient); XCTAssertTrue(LeftoverSkip.active(5).transient); XCTAssertTrue(LeftoverSkip.fullScreen.transient)
+        XCTAssertFalse(LeftoverSkip.sameDisplay.transient); XCTAssertFalse(LeftoverSkip.notAtEnd.transient); XCTAssertFalse(LeftoverSkip.dismissed.transient)
+        XCTAssertEqual(LeftoverSkip.hasWindows([5]).userText,"桌面里有窗口，不删")
+        XCTAssertEqual(LeftoverSkip.active(5).userText,"要删的桌面正在使用")
+        XCTAssertTrue(LeftoverSkip.hasWindows([5,6]).description.contains("5,6"))
+    }
+    /// The unplug-time removal stays hidden and forced off; this feature never goes through it.
+    func testHiddenAutoRemoveStaysOff() {
+        XCTAssertFalse(AutoSpaces.removeAvailable)
+        XCTAssertFalse(AutoSpaces.removeEffective(stored:true))
+    }
+    func testBootTimeReadable() { XCTAssertGreaterThan(LeftoverSpaces.bootTime(),1_500_000_000) }
+}

@@ -83,7 +83,13 @@ final class AutoSpacesRunner {
 
     /// Removes exactly the given Spaces from display `token`, re-checking before each one that it is still empty and inactive.
     func remove(ids: [UInt64],token: String,completion: @escaping (Result<Int,RunError>) -> Void) {
-        guard !running else { return completion(.failure(RunError(description:lk("上一次操作还没结束")))) }
+        remove(ids:ids,token:token,returnTo:nil) { r,_ in completion(r) }
+    }
+    /// Same, then (when `returnTo` is set) makes that desk on `token` the current one again by clicking its thumbnail in
+    /// Mission Control, which also closes it. The second completion value describes the switch back for the log:
+    /// "-" (not asked), "already there", "done", "gone" or "failed (…)"; on failure Mission Control is just closed.
+    func remove(ids: [UInt64],token: String,returnTo: UInt64?,completion: @escaping (Result<Int,RunError>,String) -> Void) {
+        guard !running else { return completion(.failure(RunError(description:lk("上一次操作还没结束"))),"-") }
         running=true
         queue.async { [self] in
             let deadline=Date().addingTimeInterval(AutoSpaces.runTimeout)
@@ -111,9 +117,41 @@ final class AutoSpacesRunner {
                 result = .success(removed)
             } catch let e as RunError { result = .failure(RunError(description:e.description+(removed>0 ? lk("（已删 %@ 个）", "\(removed)") : "")))
             } catch { result = .failure(RunError(description:"\(error)"+(removed>0 ? lk("（已删 %@ 个）", "\(removed)") : ""))) }
+            let back=returnTo.map{ switchBack(to:$0,token:token) } ?? "-"
             driver.close()
-            DispatchQueue.main.async { self.running=false; completion(result) }
+            DispatchQueue.main.async { self.running=false; completion(result,back) }
         }
+    }
+
+    /// Developer test of the switch back on its own: opens Mission Control, makes `id` current on `token`, closes it.
+    func switchTo(id: UInt64,token: String,completion: @escaping (String) -> Void) {
+        guard !running else { return completion("failed (busy)") }
+        running=true
+        queue.async { [self] in
+            var r: String
+            do { try driver.open(); r=switchBack(to:id,token:token) } catch { r="failed (\(error))" }
+            driver.close()
+            DispatchQueue.main.async { self.running=false; completion(r) }
+        }
+    }
+    /// Mission Control must still be open. Clicks the thumbnail of `id` on `token` and waits for it to become current.
+    private func switchBack(to id: UInt64,token: String) -> String {
+        do {
+            let now=try ordinary(on:token)
+            if now.all.first(where:{ $0.id==id })?.active == true { return "already there" }
+            guard now.ids.contains(id) else { return "gone" }
+            guard let frame=Self.screenFrame(token:token) else { return "failed (display not found)" }
+            try driver.ensureOpen(wait:0.8)
+            let buttons=try driver.spaceButtons(screen:frame)
+            guard let i=AutoSpaces.buttonIndex(of:id,ordered:now.ids,buttonCount:buttons.count) else { return "failed (Mission Control count \(buttons.count) vs \(now.ids.count))" }
+            try driver.press(button:buttons[i])
+            let end=Date().addingTimeInterval(AutoSpaces.stepTimeout)
+            while Date()<end {
+                if (try? ordinary(on:token))?.all.first(where:{ $0.id==id })?.active == true { return "done" }
+                Thread.sleep(forTimeInterval:0.15)
+            }
+            return "failed (desk did not become current)"
+        } catch { return "failed (\(error))" }
     }
 
     /// Diagnostics: read-only dump of the Mission Control AX tree.

@@ -70,6 +70,8 @@ final class ReconnectCoordinator {
     private func close(_ id: Int,_ result: String) {
         if let line=session.finish(id:id,result:result) { model.logRestore(line); model.logSession(line) }
         model.arrivalSessionClosed()
+        // Restore and any auto-add are done: see whether another monitor's desktops are left on the built-in display.
+        model.leftoverSpaces.scheduleCheck(reason:"attach #\(id)")
     }
     private func evaluate() {
         if attemptInFlight { model.logRestore("reconnect: restore in progress, evaluating again in 1s"); schedule(after:1); return }

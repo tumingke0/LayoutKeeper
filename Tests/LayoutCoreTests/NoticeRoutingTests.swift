@@ -15,7 +15,7 @@ final class NoticeRoutingTests: XCTestCase {
         XCTAssertEqual(NoticeAction.view.title,"查看"); XCTAssertEqual(NoticeAction.retry.title,"重试")
         XCTAssertEqual(NoticeAction.restoreNow.title,"恢复布局"); XCTAssertEqual(NoticeAction.undo.title,"撤销")
         XCTAssertEqual(NoticeAction.openMissionControl.title,"打开调度中心"); XCTAssertEqual(NoticeAction.openSettings.title,"打开设置")
-        XCTAssertEqual(NoticeAction.saveNow.title,"现在保存")
+        XCTAssertEqual(NoticeAction.saveNow.title,"现在保存"); XCTAssertEqual(NoticeAction.removeLeftoverSpaces.title,"删除")
         // Only 「查看」 needs our window in front; Undo / Retry run without stealing focus.
         XCTAssertEqual(NoticeAction.allCases.filter(\.opensApp),[.view])
     }
@@ -26,7 +26,7 @@ final class NoticeRoutingTests: XCTestCase {
         let ids=NoticeRouting.knownActionSets.map(NoticeRouting.categoryID)
         XCTAssertEqual(Set(ids).count,ids.count,"each known set registered once")
         // Every button set the app posts today is pre-registered at launch (restore results, shared notices, reconnect, library undo, first-layout reminder).
-        for set: [NoticeAction] in [[.retry,.view],[.view],[.restoreNow,.view],[.undo,.view],[.retry,.undo,.view],[.restoreNow],[.undo],[.openMissionControl],[.openSettings],[.saveNow],[]] {
+        for set: [NoticeAction] in [[.retry,.view],[.view],[.restoreNow,.view],[.undo,.view],[.retry,.undo,.view],[.restoreNow],[.undo],[.openMissionControl],[.openSettings],[.saveNow],[.removeLeftoverSpaces],[]] {
             XCTAssertTrue(ids.contains(NoticeRouting.categoryID(set)),"\(set)")
         }
     }

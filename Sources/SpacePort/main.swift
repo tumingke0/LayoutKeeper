@@ -137,6 +137,8 @@ final class Model: ObservableObject {
         runner.openLog={ [weak self] lines in if !lines.isEmpty { self?.logRestore("mission control open: "+lines.joined(separator:" | ")) } }
         return runner
     }()
+    /// Desktops an unplugged monitor left on the built-in display (asks once, deletes only on the user's click).
+    lazy var leftoverSpaces: LeftoverSpacesController = makeLeftoverSpaces()
     /// Brightness / volume control (显示器).
     let displayControl=DisplayControl()
     @Published var missionControlReport=""
@@ -704,6 +706,12 @@ if let index=CommandLine.arguments.firstIndex(of:"--test-add-remove-space"),Comm
    ProcessInfo.processInfo.environment["LAYOUTKEEPER_DEV_SPACE_TEST"]=="1" {
     NSApplication.shared.setActivationPolicy(.accessory)
     AddRemoveSpaceTest.run(out:URL(fileURLWithPath:CommandLine.arguments[index+1])); exit(0)
+}
+// Developer-only: adds one desktop on the built-in display and deletes it through the leftover-desktop flow.
+if let index=CommandLine.arguments.firstIndex(of:"--test-leftover-cleanup"),CommandLine.arguments.count>index+1,
+   ProcessInfo.processInfo.environment["LAYOUTKEEPER_DEV_SPACE_TEST"]=="1" {
+    NSApplication.shared.setActivationPolicy(.accessory)
+    LeftoverCleanupTest.run(out:URL(fileURLWithPath:CommandLine.arguments[index+1]),ask:CommandLine.arguments.contains("--ask"),switchTest:CommandLine.arguments.contains("--switch-test")); exit(0)
 }
 if ProcessInfo.processInfo.environment["LAYOUTKEEPER_DEV_DIAG"]=="1" {
     NSApplication.shared.setActivationPolicy(.accessory)
