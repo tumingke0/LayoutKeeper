@@ -226,6 +226,7 @@ final class SharedSpaceWatcher {
         if previous == now {
             if pruneNeeded { pruneNeeded=false; model.leftoverSpaces.prune(reason:"space-watch") }
         } else { pruneNeeded=true }
+        if previous != now { model.leftoverSpaces.environmentChanged(reason:"desktops") }
         if previous != now { model.logRestore("space-watch: census changed ext \(previous.externalCount)→\(now.externalCount) external \(previous.external)→\(now.external) builtIn \(previous.builtIn)→\(now.builtIn)") }
         if previous.externalCount>0 && now.externalCount==0 {
             model.pendingSpacesNeeded=nil

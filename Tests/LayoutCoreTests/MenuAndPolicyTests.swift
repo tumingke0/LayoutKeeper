@@ -276,4 +276,19 @@ final class MainWindowStateTests: XCTestCase {
         XCTAssertEqual(Localization.singularize(fill("Restoring the monitor's %2$@ desktops as of %1$@.",["10/26 21:57","1"])),
                        "Restoring the monitor's 1 desktop as of 10/26 21:57.")
     }
+
+    /// 0.6.18: lid closed and no external display: no display wake on display sleep or system wake (was a 10 s wake loop).
+    func testKeepAwakeDoesNotWakeTheDisplayWithLidClosedAndNoExternal() {
+        for mode in [KeepAwakeMode.systemOnly,.systemAndDisplay,.clamshellUnplugged] {
+            let none=KeepAwakePolicy.plan(mode:mode,clamshell:true,externalDisplays:0)
+            XCTAssertFalse(none.wakeDisplayOnSleepEvent,"\(mode)")
+            XCTAssertTrue(none.preventSystemSleep,"\(mode): the Mac still stays awake")
+            XCTAssertTrue(KeepAwakePolicy.plan(mode:mode,clamshell:true,externalDisplays:1).wakeDisplayOnSleepEvent,"\(mode): lid closed with a monitor still wakes it")
+            XCTAssertFalse(KeepAwakePolicy.declareActivityOnWake(mode:mode,clamshell:true,externalDisplays:0))
+            XCTAssertTrue(KeepAwakePolicy.declareActivityOnWake(mode:mode,clamshell:true,externalDisplays:1))
+            XCTAssertTrue(KeepAwakePolicy.declareActivityOnWake(mode:mode,clamshell:false,externalDisplays:0))
+        }
+        XCTAssertEqual(KeepAwakePolicy.plan(mode:.systemAndDisplay,clamshell:false,externalDisplays:0).wakeDisplayOnSleepEvent,true,"lid open: unchanged")
+        XCTAssertFalse(KeepAwakePolicy.declareActivityOnWake(mode:.off,clamshell:false,externalDisplays:1))
+    }
 }

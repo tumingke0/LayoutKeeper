@@ -164,7 +164,7 @@ final class ManualRestoreTests: XCTestCase {
         let journal=try XCTUnwrap(report.journal)
         XCTAssertEqual(journal.entries.map(\.state),[.verified,.rolledBack])
         XCTAssertNotEqual(b.state.windows[0].frame,original[0]); XCTAssertEqual(b.state.windows[1].frame,original[1])
-        XCTAssertEqual(report.failures,[RestoreFailure(bundleID:"test.chat",reason:.failed)])
+        XCTAssertEqual(report.failures,[RestoreFailure(bundleID:"test.chat",reason:.failed,desktop:1,onBuiltIn:false)])
     }
     func testFirstWindowFailingDoesNotStopTheRest() throws {
         // The 0.6.6 home case: the first window failed and every later window was skipped.
@@ -184,7 +184,7 @@ final class ManualRestoreTests: XCTestCase {
         b.unresponsiveTokens=["100:1"]
         let report=ManualRestorer.execute(p,windows:b,approved:true,persist:{_ in})
         XCTAssertEqual(report.results.map(\.outcome),[.blocked,.verified])
-        XCTAssertEqual(report.failures,[RestoreFailure(bundleID:"test.editor",reason:.notResponding)])
+        XCTAssertEqual(report.failures,[RestoreFailure(bundleID:"test.editor",reason:.notResponding,desktop:1,onBuiltIn:false)])
         XCTAssertTrue(report.results[0].detail.contains("没有响应"))
     }
     func testDeferredAppRunsLast() throws {
@@ -290,14 +290,86 @@ final class ManualRestoreTests: XCTestCase {
 }
 
 struct SlowAppError: TransientFailure { var isTransient: Bool { true } }
+extension ManualRestoreTests {
+    // MARK: 0.6.18 restore checks
+
+    /// A pinned window is the same window by pid + window number; a title that reads blank for a moment does not fail it.
+    func testPinnedWindowWithTitleReadingDifferentlyIsStillRestored() throws {
+        let (b,r)=fixture(); var p=try plan(b,r); p.entries[0].tokenPinned=true
+        b.state.windows[0].selector.title=""
+        let report=ManualRestorer.execute(p,windows:b,approved:true,persist:{_ in})
+        XCTAssertEqual(report.results[0].outcome,.verified); XCTAssertEqual(b.writes,1)
+    }
+    /// Not pinned: the window was picked by its title, so another title is another window and nothing is written.
+    func testUnpinnedWindowWithChangedTitleIsNotTouched() throws {
+        let (b,r)=fixture(); let p=try plan(b,r)
+        b.state.windows[0].selector.title="另一个"
+        b.state.windows[0].selector.document=nil
+        _=ManualRestorer.execute(p,windows:b,approved:true,persist:{_ in})
+        XCTAssertEqual(b.writes,0)
+    }
+    /// The app still adjusts the window before the resize: wait for two equal readings, then write from that reading.
+    func testResizeWaitsForTwoEqualReadings() throws {
+        let (b,r)=fixture(); var persists=0, jitter=0, readsAtWrite=0, settledFrom=Rect(0,0,0,0)
+        b.onRead={ _ in if jitter>0 { jitter -= 1; b.state.windows[0].frame.x += 7 } }
+        b.beforeWrite={ readsAtWrite=b.reads; settledFrom=b.state.windows[0].frame }
+        let readsBefore=b.reads
+        let report=ManualRestorer.execute(try plan(b,r),windows:b,approved:true,polls:8,persist:{_ in
+            persists += 1; if persists==3 { jitter=2 }   // 3rd persist: right before the resize
+        })
+        XCTAssertEqual(report.results[0].outcome,.verified); XCTAssertEqual(b.writes,1)
+        XCTAssertEqual(settledFrom.x,1214,"written after the frame stopped changing")
+        XCTAssertEqual(jitter,0,"both changes were seen before the write"); XCTAssertGreaterThanOrEqual(readsAtWrite-readsBefore,5)
+    }
+    /// A window that was put back is tried once more and the second try is recorded.
+    func testPutBackWindowIsTriedOnceMore() throws {
+        let (b,r)=fixture(); b.failOnWrite=1
+        let report=ManualRestorer.execute(try plan(b,r),windows:b,approved:true,retryFailedMoves:true,retryPauses:2,persist:{_ in})
+        let e=try XCTUnwrap(report.journal?.entries.first)
+        XCTAssertEqual(e.state,.verified); XCTAssertEqual(e.retried,true)
+        XCTAssertTrue(e.check?.hasPrefix("try 1: ") == true, e.check ?? "-")
+        XCTAssertTrue(e.check?.hasSuffix("try 2: ok") == true, e.check ?? "-")
+        XCTAssertTrue(report.failures.isEmpty); XCTAssertEqual(b.writes,3)
+        let lines=RestoreLog.journalLines(trigger:"test",report:report).joined(separator:"\n")
+        XCTAssertTrue(lines.contains("retried=1")); XCTAssertTrue(lines.contains("check=\"try 1: "))
+    }
+    /// Without the retry the failure names its check and the desktop the window is still on.
+    func testFailureRecordsItsCheckAndWhereTheWindowIs() throws {
+        let (b,r)=fixture(); b.failOnWrite=1
+        let report=ManualRestorer.execute(try plan(b,r),windows:b,approved:true,persist:{_ in})
+        XCTAssertEqual(report.journal?.entries.first?.state,.rolledBack)
+        XCTAssertNotNil(report.journal?.entries.first?.check)
+        XCTAssertEqual(report.failures,[RestoreFailure(bundleID:"test.editor",reason:.failed,desktop:1,onBuiltIn:false)])
+    }
+    /// Another window behind the same handle (closed and replaced) fails at once: never waited on, never written again.
+    func testReplacedWindowFailsAtOnceAndIsNotWrittenAgain() throws {
+        let (b,r)=fixture(); var p=try plan(b,r); p.entries[0].tokenPinned=true
+        b.noOp=true
+        var readsAfterWrite = -1
+        b.beforeWrite={ b.state.windows[0].token="100:9"; readsAfterWrite=b.reads }
+        let report=ManualRestorer.execute(p,windows:b,approved:true,polls:8,retryFailedMoves:true,retryPauses:0,persist:{_ in})
+        XCTAssertEqual(b.writes,1)
+        XCTAssertNotEqual(report.results[0].outcome,.verified)
+        XCTAssertLessThanOrEqual(b.reads-readsAfterWrite,3,"no waiting for a window that is gone")
+        XCTAssertNil(report.journal?.entries.first?.retried)
+    }
+    func testCheckFailureDescription() {
+        XCTAssertEqual(RestoreCheckFailure("after move","still on desktop [72]",reading:"sp=[72]").description,"after move: still on desktop [72] [sp=[72]]")
+        XCTAssertEqual(RestoreCheckFailure("move gate","bad token").description,"move gate: bad token")
+    }
+}
+
 final class MemoryWindows: WindowBackend {
     var state: Snapshot; var writes=0; var noOp=false; var failOnWrite: Int?; var failRollback=false
     var beforeWrite: (() -> Void)?; var beforeWriteToken: ((String) -> Void)?
     /// Next N window reads fail as "app did not answer"; tokens in `unresponsiveTokens` never answer.
     var transientReads=0; var unresponsiveTokens=Set<String>()
+    /// Window reads so far; `onRead` runs before each one (lets a test change what the next read sees).
+    var reads=0; var onRead: ((Int) -> Void)?
     init(_ state: Snapshot) { self.state=state }
     func snapshot() throws -> Snapshot { state }
     func readWindow(token: String) throws -> ObservedWindow? {
+        reads += 1; onRead?(reads)
         if unresponsiveTokens.contains(token) { throw SlowAppError() }
         if transientReads>0 { transientReads -= 1; throw SlowAppError() }
         return state.windows.first{$0.token==token}

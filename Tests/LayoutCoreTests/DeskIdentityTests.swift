@@ -373,4 +373,28 @@ final class VolumeKeyRoutingTests: XCTestCase {
         XCTAssertEqual(BrightnessStep.next(0.51,up:false,fine:false,coarse:BrightnessStep.volumeCoarse),0.48,accuracy:0.0001)
         XCTAssertEqual(DDCPacket.brightness,0x10)
     }
+
+}
+
+extension DeskIdentityTests {
+    /// 0.6.18 (11-25 a29985): a saved Chrome window linked to open ones only by its profile, with those windows on the
+    /// built-in display, is reported closed instead of "needs confirmation". Probe both sides of the rule.
+    func testProfileOnlyMatchOnBuiltInIsTreatedAsClosed() throws {
+        let profiles=["9001:514":"Profile 1","9001:515":"Profile 1","9001:437":"Default"]
+        func run(_ space: UInt64) throws -> (before: QuickItemState,after: QuickItemState,stale: Bool) {
+            let s=snapshot(ext:"home",homeFrame,extSpaces:[259,255,254],builtIn:[3,167],windows:[
+                w("9001:514",chrome,"Docs - Google Chrome - sam",space:space,builtInFrame),w("9001:515",chrome,"Sheets - Google Chrome - sam",space:space,builtInFrame),
+                w("9001:437",chrome,"Mail - Google Chrome - alex",space:254,homeFrame)])
+            let record=sharedRecord([saved(chrome,"Gone - Google Chrome - sam",slot:2,profile:"Profile 1"),saved(chrome,"Mail - Google Chrome - alex",slot:3,profile:"Default")])
+            let p=try QuickRestorePlanner.plan(record:record,monitor:.sharedExternal,displayToken:"home",snapshot:s,choices:[:],allowCrossSpace:true,browserProfiles:profiles)
+            let q=QuickRestorePlanner.quietAlreadyInPlace(p,record:record,snapshot:s,displayToken:"home",browserProfiles:profiles)
+            return (p.items[0].state,q.plan.items[0].state,q.plan.items[0].stale)
+        }
+        let onBuiltIn=try run(167)
+        XCTAssertEqual(onBuiltIn.before,.needsConfirmation)
+        XCTAssertEqual(onBuiltIn.after,.missing); XCTAssertTrue(onBuiltIn.stale)
+        let onExternal=try run(255)
+        XCTAssertEqual(onExternal.before,.needsConfirmation)
+        XCTAssertEqual(onExternal.after,.needsConfirmation,"profile windows on this monitor still need the user")
+    }
 }

@@ -40,18 +40,28 @@ public struct ResolvedSpaceMove {
 }
 public enum ControlledSpaceGate {
     public static func resolve(window: ObservedWindow,to space: UInt64,permit: SpaceMovePermit,snapshot: Snapshot,claim: WindowOwnershipClaim) throws -> ResolvedSpaceMove {
+        // 0.6.18: each check names its own reason (was one generic readbackUnavailable), so restore-log says which one failed.
+        func fail(_ why: String,_ w: ObservedWindow? = nil) -> RestoreCheckFailure { RestoreCheckFailure("move gate",why,reading:ManualRestorer.describe(w ?? window)) }
+        // A pinned window is identified by its token (pid + window number, re-verified on every read) and process start
+        // time; its title may read differently for a moment (Electron/Chrome after a display change). Unpinned windows
+        // were picked by selector, so the selector must still be the same.
+        func same(_ a: WindowSelector,_ b: WindowSelector) -> Bool { permit.tokenPinned ? a.bundleID==b.bundleID : a==b }
         let parts=window.token.split(separator:":")
-        guard parts.count==2,let pid=Int32(parts[0]),pid>0,let id=UInt32(parts[1]),id>0,
-              claim.token==window.token,claim.axPID==pid,claim.cgPID==pid,claim.windowID==id,
-              claim.bundleID==window.selector.bundleID,claim.processStartedAt==window.processStartedAt,
-              window.token==permit.window.token,window.selector==permit.window.selector,window.processStartedAt==permit.window.processStartedAt,
-              snapshot.session==permit.session,snapshot.topology==permit.topology,
-              window.ordinary,!window.fullScreen,!window.minimized,window.frame.valid,window.spaceIDs.count==1,
-              (permit.tokenPinned ? snapshot.windows.filter({$0.token==window.token}).count==1 : snapshot.windows.filter({permit.window.selector.matches($0.selector)}).count==1),
-              let current=snapshot.windows.first(where:{$0.token==window.token}),current.selector==window.selector,current.processStartedAt==window.processStartedAt,current.spaceIDs==window.spaceIDs,current.frame.near(window.frame,tolerance:0.01),
-              snapshot.spaces.contains(where:{$0.id==permit.sourceSpace && $0.kind == .ordinary && $0.displayToken==permit.sourceDisplay}),
+        guard parts.count==2,let pid=Int32(parts[0]),pid>0,let id=UInt32(parts[1]),id>0 else { throw fail("bad token") }
+        guard claim.token==window.token,claim.axPID==pid,claim.cgPID==pid,claim.windowID==id,
+              claim.bundleID==window.selector.bundleID,claim.processStartedAt==window.processStartedAt else { throw fail("ownership claim differs") }
+        guard window.token==permit.window.token,same(window.selector,permit.window.selector),window.processStartedAt==permit.window.processStartedAt else { throw fail("not the window in the preview") }
+        guard snapshot.session==permit.session,snapshot.topology==permit.topology else { throw fail("displays or desktops changed") }
+        guard window.ordinary,!window.fullScreen,!window.minimized,window.frame.valid,window.spaceIDs.count==1 else { throw fail("window state") }
+        let unique=permit.tokenPinned ? snapshot.windows.filter({$0.token==window.token}).count : snapshot.windows.filter({permit.window.selector.matches($0.selector)}).count
+        guard unique==1 else { throw fail("\(unique) matching windows") }
+        guard let current=snapshot.windows.first(where:{$0.token==window.token}) else { throw fail("window missing from fresh read") }
+        guard same(current.selector,window.selector),current.processStartedAt==window.processStartedAt else { throw fail("fresh read is another window",current) }
+        guard current.spaceIDs==window.spaceIDs else { throw fail("desktop changed since check",current) }
+        guard current.frame.near(window.frame,tolerance:0.01) else { throw fail("moved since check",current) }
+        guard snapshot.spaces.contains(where:{$0.id==permit.sourceSpace && $0.kind == .ordinary && $0.displayToken==permit.sourceDisplay}),
               snapshot.spaces.contains(where:{$0.id==permit.targetSpace && $0.kind == .ordinary && $0.displayToken==permit.targetDisplay}),
-              snapshot.displays.contains(where:{$0.token==permit.sourceDisplay}),snapshot.displays.contains(where:{$0.token==permit.targetDisplay}) else { throw LayoutError.readbackUnavailable }
+              snapshot.displays.contains(where:{$0.token==permit.sourceDisplay}),snapshot.displays.contains(where:{$0.token==permit.targetDisplay}) else { throw fail("source or target desktop gone") }
         if window.spaceIDs==[permit.sourceSpace],space==permit.targetSpace {
             return ResolvedSpaceMove(source:permit.sourceSpace,target:permit.targetSpace,sourceDisplay:permit.sourceDisplay,targetDisplay:permit.targetDisplay)
         }
@@ -79,7 +89,7 @@ public final class ControlledSpaces: SpacesBackend {
     public func move(window: ObservedWindow,to space: UInt64) throws {
         guard canMove else { throw LayoutError.permissionRequired }
         let matches=permits.filter{$0.window.token==window.token}
-        guard matches.count==1 else { throw LayoutError.readbackUnavailable }
+        guard matches.count==1 else { throw RestoreCheckFailure("move","\(matches.count) permits for this window") }
         let snapshot=try windows.snapshot()
         let proof=try windows.verifiedMoveWindow(window)
         let request=try ControlledSpaceGate.resolve(window:window,to:space,permit:matches[0],snapshot:snapshot,claim:proof.claim)

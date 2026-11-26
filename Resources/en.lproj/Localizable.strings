@@ -1035,3 +1035,9 @@
 "已删除 %@ 个空桌面" = "Deleted %@ empty desktops";
 "现在不是共用模式" = "Not in shared layout mode";
 "自动补桌面已关闭" = "Auto-add desktops is off";
+"窗口读数没对上" = "the window readings didn't match";
+"（第二次成功）" = " (on the second try)";
+"%@ 的窗口没能移过去，还在内置屏第 %@ 个桌面" = "%@'s window couldn't be moved and is still on built-in desktop %@";
+"%@ 的窗口没能移过去，还在第 %@ 个桌面" = "%@'s window couldn't be moved and is still on desktop %@";
+"第 %@ 个桌面还有 %@，移走后可删除" = "Desktop %@ still has %@. Move it away to delete";
+"窗口" = "windows";

@@ -174,6 +174,40 @@ public enum LeftoverSpaces {
         let sorted=order.filter{ ids.contains($0) }
         return .success(LeftoverPlan(batchID:batch.id,ids:sorted,activeBuiltIn:builtIn.first(where:\.active)?.id))
     }
+    /// 0.6.18: who keeps a leftover desktop busy. `position`: 1-based desktop on the built-in display (as in `hasWindows`).
+    public struct Blocker: Equatable, Sendable {
+        public var position: Int
+        public var apps: [String]
+        public var tokens: [String]
+        public init(position: Int,apps: [String],tokens: [String]) { self.position=position; self.apps=apps; self.tokens=tokens }
+    }
+    /// One window seen on a Space: runtime token ("pid:windowID") and app name (never a window title).
+    public struct Occupant: Equatable, Sendable {
+        public var space: UInt64
+        public var token: String
+        public var app: String
+        public init(space: UInt64,token: String,app: String) { self.space=space; self.token=token; self.app=app }
+    }
+    public static func blockers(positions: [Int],spaces: [Space],builtInToken: String,occupants: [Occupant]) -> [Blocker] {
+        let order=spaces.filter{ $0.displayToken==builtInToken && $0.kind == .ordinary }.map(\.id)
+        return positions.compactMap { p -> Blocker? in
+            guard p>=1,p<=order.count else { return nil }
+            let here=occupants.filter{ $0.space==order[p-1] }
+            var apps=[String](); for o in here where !apps.contains(o.app) { apps.append(o.app) }
+            return Blocker(position:p,apps:apps,tokens:here.map(\.token).sorted())
+        }
+    }
+    /// "第 6 个桌面还有 Antigravity，移走后可删除"
+    public static func blockedText(_ blockers: [Blocker]) -> String {
+        let positions=blockers.map{ String($0.position) }.joined(separator:lk("、"))
+        var apps=[String](); for b in blockers { for a in b.apps where !apps.contains(a) { apps.append(a) } }
+        let names=apps.isEmpty ? lk("窗口") : apps.prefix(3).joined(separator:lk("、"))+(apps.count>3 ? lk("等") : "")
+        return lk("第 %@ 个桌面还有 %@，移走后可删除", positions, names)
+    }
+    /// For the restore log: "6: com.app 123:456, …".
+    public static func blockersLog(_ blockers: [Blocker]) -> String {
+        blockers.map{ "\($0.position): \($0.apps.joined(separator:"+")) \($0.tokens.joined(separator:","))" }.joined(separator:"; ")
+    }
     public static func load(from url: URL) -> LeftoverStore {
         guard let data=try? Data(contentsOf:url) else { return LeftoverStore() }
         let d=JSONDecoder(); d.dateDecodingStrategy = .iso8601

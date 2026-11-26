@@ -99,6 +99,15 @@ public struct DesktopBinding: Equatable {
     public init(label: String, role: DisplayRole, spaceID: UInt64, snapshot: Snapshot) { self.label=label; self.role=role; self.spaceID=spaceID; self.session=snapshot.session; self.topology=snapshot.topology }
 }
 public enum LayoutError: Error { case invalidProfile, unsupported, permissionRequired, readbackUnavailable }
+/// A restore check that did not pass: which step, what differed and the reading at that moment (no window titles).
+/// Written to the restore log instead of the bare `readbackUnavailable`, so a failure names its cause.
+public struct RestoreCheckFailure: Error, Equatable, CustomStringConvertible {
+    public var step: String
+    public var reason: String
+    public var reading: String
+    public init(_ step: String,_ reason: String,reading: String = "") { self.step=step; self.reason=reason; self.reading=reading }
+    public var description: String { reading.isEmpty ? "\(step): \(reason)" : "\(step): \(reason) [\(reading)]" }
+}
 public enum PlanStatus: String, Codable { case ready, blocked, skipped }
 public struct PlanEntry: Codable {
     public var saved: SavedWindow; public var status: PlanStatus; public var reason: String

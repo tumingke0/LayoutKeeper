@@ -162,6 +162,7 @@ final class LiveRecorder {
         let changes=record.structuralChanges(from:previous,why:why)
         latest=record
         if !changes.isEmpty {
+            model.leftoverSpaces.environmentChanged(reason:"windows")
             let desks=Dictionary(grouping:record.windows,by:{ $0.desktopID ?? 0 }).sorted{ $0.key<$1.key }.map{ "\($0.key):\($0.value.count)" }.joined(separator:",")
             model.logRestore("live-record: updated (\(reason)) key=\(RestoreLog.key(key)) display=\(RestoreLog.d(token)) windows=\(record.windows.count) desks=[\(record.desks.map{ String($0.id) }.joined(separator:","))] perDesk=[\(desks)] elsewhere=\(record.elsewhere.count) changes=[\(changes.joined(separator:"; "))]"+(carried.isEmpty ? "" : " carried=\(carried.count)"))
         } else if let previous,!previous.sameContent(record) {

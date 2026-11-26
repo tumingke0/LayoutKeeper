@@ -200,6 +200,22 @@ public final class MissionControlDriver {
 
 /// Window ids per Space, read via CGWindowList + SkyLight membership. Used to make sure a Space is empty before removing it.
 public enum SpaceOccupancy {
+    /// Same windows as `occupied`, with who they belong to (app name and "pid:windowID", never a title). nil = unreadable.
+    public static func occupants(spaces backend: ReadOnlySpaces) -> [LeftoverSpaces.Occupant]? {
+        guard let list=CGWindowListCopyWindowInfo([.optionAll,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] else { return nil }
+        let me=ProcessInfo.processInfo.processIdentifier
+        var result=[LeftoverSpaces.Occupant]()
+        for w in list {
+            guard (w[kCGWindowLayer as String] as? Int)==0,let id=w[kCGWindowNumber as String] as? UInt32,
+                  let pid=w[kCGWindowOwnerPID as String] as? Int32,pid != me else { continue }
+            if let b=w[kCGWindowBounds as String] as? [String:CGFloat],(b["Width"] ?? 0)<40 || (b["Height"] ?? 0)<40 { continue }
+            guard let ids=try? backend.membership(windowID:id) else { return nil }
+            guard ids.count==1 else { continue }
+            let app=NSRunningApplication(processIdentifier:pid)?.localizedName ?? (w[kCGWindowOwnerName as String] as? String) ?? "pid \(pid)"
+            result.append(.init(space:ids[0],token:"\(pid):\(id)",app:app))
+        }
+        return result
+    }
     public static func occupied(spaces backend: ReadOnlySpaces) -> Set<UInt64>? {
         guard let list=CGWindowListCopyWindowInfo([.optionAll,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] else { return nil }
         let me=ProcessInfo.processInfo.processIdentifier

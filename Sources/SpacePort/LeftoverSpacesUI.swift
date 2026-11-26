@@ -17,10 +17,16 @@ final class LeftoverSpacesController {
         var notify: (UserNotice) -> Void
         /// nil when LayoutKeeper may offer / delete now.
         var blocked: () -> Blocked?
+        /// Runtime tokens of windows the last restore tried to move and put back (or never moved).
+        var failedTokens: () -> Set<String> = { [] }
+        /// Runs the automatic restore again; false when it can't run now.
+        var retryRestore: () -> Bool = { false }
     }
     static let checkDelay: TimeInterval=3
+    /// 0.6.18: while a batch is held up by windows, check again this often (no retry limit) and whenever desktops or
+    /// windows change (`environmentChanged`, debounced).
     static let retryInterval: TimeInterval=60
-    static let maxRetries=5
+    static let changeDelay: TimeInterval=2
 
     private let env: Env
     private(set) var store: LeftoverStore
@@ -28,8 +34,13 @@ final class LeftoverSpacesController {
     private var settled=Set<String>()
     private var settledFor: String?
     private var timer: Timer?
-    private var retries=0
     private var evaluating=false
+    /// Set when an attach session ended; checks driven by changes only run then (never mid-attach or after an unplug).
+    private var armed=false
+    /// Batches whose "still has windows" notice was shown / whose blockers got one more restore, since this display arrived.
+    private var blockedNotified=Set<String>()
+    private var restoreRetried=Set<String>()
+    private var lastLogged=""
 
     init(env: Env) {
         self.env=env
@@ -50,7 +61,7 @@ final class LeftoverSpacesController {
 
     /// The unplug settled (macOS has moved the desktops). `displayToken`: the monitor that just left.
     func recordUnplug(before: SpaceCensus,displayToken: String?) {
-        cancelTimer()
+        cancelTimer(); armed=false
         guard let displayToken else { log("unplug not recorded: the monitor that left is unknown"); return }
         guard let builtIn=Self.displayTokens().builtIn else { log("unplug not recorded: no built-in display"); return }
         guard let spaces=try? env.spaces.spaces(displays:MacEnvironment.displays()) else { log("unplug not recorded: Spaces unreadable"); return }
@@ -78,11 +89,18 @@ final class LeftoverSpacesController {
 
     /// Called when an attach session ended (restore and any auto-add of desktops are done).
     func scheduleCheck(reason: String) {
-        cancelTimer(); retries=0
+        cancelTimer()
         let ext=Self.displayTokens().external
-        if ext != settledFor { settled=[]; settledFor=ext }
-        guard !store.batches.isEmpty else { return }
+        if ext != settledFor { settled=[]; blockedNotified=[]; restoreRetried=[]; settledFor=ext }
+        guard !store.batches.isEmpty else { armed=false; return }
+        armed=true
         schedule(after:Self.checkDelay,reason:reason)
+    }
+    /// Desktops or windows changed (space watcher, live record). Re-checks a held-up batch soon after things settle.
+    func environmentChanged(reason: String) {
+        guard armed,!store.batches.isEmpty,store.batches.contains(where:{ !settled.contains($0.id) }) else { return }
+        guard Self.displayTokens().external == settledFor else { return }
+        schedule(after:Self.changeDelay,reason:"changed: "+reason)
     }
     func cancelTimer() { timer?.invalidate(); timer=nil }
     private func schedule(after delay: TimeInterval,reason: String) {
@@ -91,30 +109,36 @@ final class LeftoverSpacesController {
         timer=t; RunLoop.main.add(t,forMode:.common)
     }
     private func retryLater(_ reason: String) {
-        guard retries<Self.maxRetries else { log("giving up for this attach after \(Self.maxRetries) retries"); return }
-        retries+=1
-        log("will check again in \(Int(Self.retryInterval))s (\(retries)/\(Self.maxRetries))")
-        schedule(after:Self.retryInterval,reason:reason+" retry \(retries)")
+        guard armed else { return }
+        schedule(after:Self.retryInterval,reason:"retry")
     }
+    /// Logs a line unless it repeats the previous one (rechecks run on every change).
+    private func logOnce(_ s: String) { guard s != lastLogged else { return }; lastLogged=s; log(s) }
     func check(reason: String) {
         prune(reason:"check")
         guard !store.batches.isEmpty else { return }
         guard Self.displayTokens().external != nil else { log("check skipped (\(reason)): not exactly one external display"); return }
-        if let b=env.blocked() { log("check skipped (\(reason)): \(b.log)"); if b.log.hasPrefix("busy") { retryLater(reason) }; return }
+        if let b=env.blocked() { logOnce("check skipped: \(b.log)"); if b.log.hasPrefix("busy") { retryLater(reason) }; return }
         guard !evaluating else { log("check skipped (\(reason)): a check is already running"); return }
         let open=store.batches.filter{ !settled.contains($0.id) }
         guard !open.isEmpty else { return }
         evaluating=true
-        evaluate(ignoreDismissed:false,only:nil) { [weak self] results,info in
+        evaluate(ignoreDismissed:false,only:nil) { [weak self] results,info,blockersFor in
             guard let self else { return }
             self.evaluating=false
-            guard let results else { self.log("check skipped (\(reason)): \(info)"); return }
+            guard let results else { self.logOnce("check skipped: \(info)"); return }
             var transient=false
             for (batch,r) in results {
                 switch r {
-                case .success(let plan): self.ask(batch,plan,info:info); return
+                case .success(let plan): self.lastLogged=""; self.ask(batch,plan,info:info); return
                 case .failure(let skip):
-                    self.log("batch \(RestoreLog.d(batch.displayToken)) not offered (\(reason)): \(skip) [\(info)]")
+                    var line="batch \(RestoreLog.d(batch.displayToken)) not offered: \(skip) [\(info)]"
+                    if case .hasWindows(let positions)=skip {
+                        let blockers=blockersFor(positions)
+                        line+=" blockers=[\(LeftoverSpaces.blockersLog(blockers))]"
+                        self.logOnce(line+" (\(reason))")
+                        self.held(batch,blockers)
+                    } else { self.logOnce(line+" (\(reason))") }
                     if skip.transient { transient=true } else { self.settled.insert(batch.id) }
                 }
             }
@@ -123,22 +147,42 @@ final class LeftoverSpacesController {
     }
     /// Reads Spaces on main, window occupancy off main (CGWindowList + AX), then plans on main. `results` newest batch first;
     /// nil when the displays or Spaces could not be read (`info` says why). `info` otherwise summarises what was read.
-    private func evaluate(ignoreDismissed: Bool,only: String?,_ done: @escaping ([(LeftoverBatch,Result<LeftoverPlan,LeftoverSkip>)]?,String) -> Void) {
-        guard Self.displayTokens().builtIn != nil else { return done(nil,"no built-in display") }
+    private func evaluate(ignoreDismissed: Bool,only: String?,_ done: @escaping ([(LeftoverBatch,Result<LeftoverPlan,LeftoverSkip>)]?,String,_ blockers: ([Int]) -> [LeftoverSpaces.Blocker]) -> Void) {
+        guard Self.displayTokens().builtIn != nil else { return done(nil,"no built-in display",{ _ in [] }) }
         let backend=env.spaces
         DispatchQueue.global(qos:.userInitiated).async { [weak self] in
-            let occupied=SpaceOccupancy.occupied(spaces:backend)
+            let occupants=SpaceOccupancy.occupants(spaces:backend)
+            let occupied=occupants.map{ Set($0.map(\.space)) }
             let minimized=SpaceOccupancy.minimizedWithoutSpace(spaces:backend)
             DispatchQueue.main.async {
                 guard let self else { return }
                 let t=Self.displayTokens()
-                guard let builtIn=t.builtIn,let spaces=try? backend.spaces(displays:MacEnvironment.displays()) else { return done(nil,"Spaces unreadable") }
+                guard let builtIn=t.builtIn,let spaces=try? backend.spaces(displays:MacEnvironment.displays()) else { return done(nil,"Spaces unreadable",{ _ in [] }) }
                 let boot=LeftoverSpaces.bootTime()
                 let batches=self.store.batches.reversed().filter{ only == nil ? !self.settled.contains($0.id) : $0.id == only }
-                let info="occupied=\(occupied.map{ "\($0.count)" } ?? "unreadable") minimizedUnknown=\(minimized.map(String.init) ?? "unreadable")"
-                done(batches.map{ ($0,LeftoverSpaces.plan($0,spaces:spaces,builtInToken:builtIn,externalToken:t.external,occupied:occupied,minimizedUnknown:minimized,bootTime:boot,ignoreDismissed:ignoreDismissed)) },info)
+                // busyDesktops: desktops (any display) holding at least one window; the blocking ones are listed per batch.
+                let info="busyDesktops=\(occupied.map{ "\($0.count)" } ?? "unreadable") minimizedUnknown=\(minimized.map(String.init) ?? "unreadable")"
+                done(batches.map{ ($0,LeftoverSpaces.plan($0,spaces:spaces,builtInToken:builtIn,externalToken:t.external,occupied:occupied,minimizedUnknown:minimized,bootTime:boot,ignoreDismissed:ignoreDismissed)) },info,
+                     { LeftoverSpaces.blockers(positions:$0,spaces:spaces,builtInToken:builtIn,occupants:occupants ?? []) })
             }
         }
+    }
+    /// A batch is held up by windows. If they are exactly windows the last restore failed to move, restore once more
+    /// first (they belong on the external display); otherwise say once which desktop still has what.
+    private func held(_ batch: LeftoverBatch,_ blockers: [LeftoverSpaces.Blocker]) {
+        let tokens=Set(blockers.flatMap(\.tokens)), failed=env.failedTokens()
+        if !tokens.isEmpty,tokens.isSubset(of:failed),!restoreRetried.contains(batch.id) {
+            restoreRetried.insert(batch.id)
+            if env.retryRestore() {
+                log("blockers are windows the last restore put back: restored again, will check after")
+                schedule(after:Self.checkDelay,reason:"after restore retry"); return
+            }
+            log("blockers are windows the last restore put back, but restore can't run now")
+        }
+        guard !blockedNotified.contains(batch.id),!blockers.isEmpty,!batch.dismissed else { return }
+        blockedNotified.insert(batch.id)
+        log("told the user which desktop still has windows")
+        env.notify(UserNotice(title:LeftoverSpaces.blockedText(blockers),duration:8))
     }
     static func title(_ n: Int) -> String { lk("上一块屏留下了 %@ 个空桌面", "\(n)") }
     static var detail: String { lk("在内置屏上，里面没有窗口。删掉后，那块屏再接上时会自动补回。") }
@@ -178,7 +222,7 @@ final class LeftoverSpacesController {
         }
         if let b=env.blocked() { return fail(b.log,b.user) }
         guard store.batches.contains(where:{ $0.id == batchID }) else { return fail("batch no longer recorded",lk("桌面已变化")) }
-        evaluate(ignoreDismissed:true,only:batchID) { [weak self] results,info in
+        evaluate(ignoreDismissed:true,only:batchID) { [weak self] results,info,_ in
             guard let self else { return }
             guard let results,let (batch,r)=results.first else { return fail("re-check failed (\(info))",lk("桌面已变化")) }
             let plan: LeftoverPlan
@@ -228,6 +272,14 @@ extension Model {
             storeURL:RenderMode.snapshot || layoutStorageOverride != nil ? nil : layoutDirectory?.appendingPathComponent("live",isDirectory:true).appendingPathComponent(LeftoverSpaces.fileName),
             log:{ [weak self] in self?.logRestore($0) },
             notify:{ [weak self] in self?.notify?($0) },
-            blocked:{ [weak self] in self?.leftoverBlocked }))
+            blocked:{ [weak self] in self?.leftoverBlocked },
+            failedTokens:{ [weak self] in
+                Set((self?.lastRestoreJournal?.entries ?? []).filter{ [.rolledBack,.notMoved].contains($0.state) }.map(\.before.token))
+            },
+            retryRestore:{ [weak self] in
+                guard let self,self.quickBlocker(needsLayout:true) == nil else { return false }
+                if let notice=self.restoreNotice(self.directRestore(.automatic),trigger:.automatic) { self.notify?(notice) }
+                return true
+            }))
     }
 }

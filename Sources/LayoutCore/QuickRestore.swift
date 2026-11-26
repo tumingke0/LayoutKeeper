@@ -658,7 +658,22 @@ public enum QuickRestorePlanner {
             let u=q.items.indices.filter{ q.items[$0].bundleID==bundle && q.items[$0].state == .needsConfirmation && windows.indices.contains(q.items[$0].savedIndex) }
             let l=s.windows.filter{ $0.selector.bundleID==bundle && WindowMatcher.eligible($0,s) && !claimed.contains($0.token) }
             guard !u.isEmpty else { continue }
-            let rel=u.filter{ i in l.contains{ related(windows[q.items[i].savedIndex],$0,browserProfiles:browserProfiles) } }
+            // 0.6.18: a saved window that only shares a Chrome profile with live windows that all sit on the built-in
+            // display is not a window to ask about: the profile is the only link, and those windows are not on this
+            // monitor's desktops. Treat it as closed (as when nothing is related) instead of "needs confirmation".
+            func onBuiltIn(_ w: ObservedWindow) -> Bool {
+                guard w.spaceIDs.count==1,let sp=s.spaces.first(where:{ $0.id==w.spaceIDs[0] }) else { return false }
+                return sp.displayToken != displayToken && s.displays.first{ $0.token==sp.displayToken }?.role == .builtIn
+            }
+            func profileOnlyOnBuiltIn(_ i: Int) -> Bool {
+                let saved=windows[q.items[i].savedIndex]
+                let hits=l.filter{ related(saved,$0,browserProfiles:browserProfiles) }
+                guard !hits.isEmpty else { return false }
+                return hits.allSatisfy{ w in
+                    WindowMatcher.strong(saved,w) == nil && (saved.selector.title.isEmpty || saved.selector.title != w.selector.title) && onBuiltIn(w)
+                }
+            }
+            let rel=u.filter{ i in l.contains{ related(windows[q.items[i].savedIndex],$0,browserProfiles:browserProfiles) } && !profileOnlyOnBuiltIn(i) }
             for i in u where !rel.contains(i) {
                 let fromLive=q.items[i].source != .saved
                 q.items[i].state = .missing; q.items[i].stale = !fromLive; q.items[i].staleOthers=l.count; q.items[i].chosenToken=nil

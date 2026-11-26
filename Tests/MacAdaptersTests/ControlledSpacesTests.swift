@@ -59,3 +59,39 @@ final class ControlledSpacesTests: XCTestCase {
         XCTAssertThrowsError(try SpaceMovePermit(window:w,targetSpace:2,targetDisplay:"b",snapshot:s))
     }
 }
+
+/// 0.6.18: each gate check names its reason; a pinned window may read another title, an unpinned one may not.
+extension ControlledSpacesTests {
+    func testPinnedWindowWithOtherTitleStillResolvesUnpinnedDoesNot() throws {
+        let (window,snapshot,permit,c)=try fixture()
+        var w=window; w.selector.title=""; var s=snapshot; s.windows=[w]
+        XCTAssertThrowsError(try ControlledSpaceGate.resolve(window:w,to:2,permit:permit,snapshot:s,claim:c)) { e in
+            XCTAssertEqual((e as? RestoreCheckFailure)?.reason,"not the window in the preview")
+        }
+        let pinned=try SpaceMovePermit(window:window,targetSpace:2,targetDisplay:"b",snapshot:snapshot,tokenPinned:true)
+        XCTAssertEqual(try ControlledSpaceGate.resolve(window:w,to:2,permit:pinned,snapshot:s,claim:c).target,2)
+        var other=w; other.selector.bundleID="test.other"; s.windows=[other]
+        XCTAssertThrowsError(try ControlledSpaceGate.resolve(window:other,to:2,permit:pinned,snapshot:s,claim:c))
+    }
+    func testGateFailuresNameTheirCheck() throws {
+        let (w,snapshot,p,claim)=try fixture()
+        var c=claim; c.cgPID=45
+        XCTAssertThrowsError(try ControlledSpaceGate.resolve(window:w,to:2,permit:p,snapshot:snapshot,claim:c)) { e in XCTAssertEqual((e as? RestoreCheckFailure)?.reason,"ownership claim differs") }
+        var s=snapshot; s.topology="changed"
+        XCTAssertThrowsError(try ControlledSpaceGate.resolve(window:w,to:2,permit:p,snapshot:s,claim:claim)) { e in XCTAssertEqual((e as? RestoreCheckFailure)?.reason,"displays or desktops changed") }
+        s=snapshot; s.windows[0].frame.x += 0.5
+        XCTAssertThrowsError(try ControlledSpaceGate.resolve(window:w,to:2,permit:p,snapshot:s,claim:claim)) { e in XCTAssertEqual((e as? RestoreCheckFailure)?.reason,"moved since check") }
+    }
+    func testFreshReadProblems() throws {
+        let (w,_,_,_)=try fixture()
+        XCTAssertEqual(AXWindows.freshProblem(nil,w,frameTolerance:1),"window closed or its process changed")
+        var t=w; t.selector.title="其他"
+        XCTAssertNil(AXWindows.freshProblem(t,w,frameTolerance:1),"title is not checked here; the handle is the window")
+        var f=w; f.frame.x += 0.6
+        XCTAssertNil(AXWindows.freshProblem(f,w,frameTolerance:1)); XCTAssertEqual(AXWindows.freshProblem(f,w,frameTolerance:0.01),"frame changed")
+        var p=w; p.processStartedAt=Date(timeIntervalSince1970:99)
+        XCTAssertEqual(AXWindows.freshProblem(p,w,frameTolerance:1),"another process")
+        var m=w; m.minimized=true
+        XCTAssertEqual(AXWindows.freshProblem(m,w,frameTolerance:1),"minimized")
+    }
+}

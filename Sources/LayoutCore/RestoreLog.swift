@@ -162,7 +162,7 @@ public struct RestoreLog {
         guard let j=report.journal else { return ["exec \(trigger) no journal (nothing written)"] }
         return j.entries.map { e in
             let b=e.before, a=e.after
-            return "exec \(trigger) \(b.token) \(b.selector.bundleID) \(t(b.selector.title)) state=\(e.state.rawValue) before{sp=\(b.spaceIDs) frame=\(r(b.frame)) disp=\(d(e.sourceDisplay))} target{sp=\(e.targetSpace.map(String.init) ?? "-") frame=\(r(e.targetFrame)) disp=\(d(e.targetDisplay))} after{sp=\(a.map{"\($0.spaceIDs)"} ?? "-") frame=\(r(a?.frame))} spaceMoved=\(a.map{ e.targetSpace == nil || $0.spaceIDs==[e.targetSpace!] }.map(String.init) ?? "-") pinned=\(e.tokenPinned == true) detail=\"\(e.detail)\""
+            return "exec \(trigger) \(b.token) \(b.selector.bundleID) \(t(b.selector.title)) state=\(e.state.rawValue) before{sp=\(b.spaceIDs) frame=\(r(b.frame)) disp=\(d(e.sourceDisplay))} target{sp=\(e.targetSpace.map(String.init) ?? "-") frame=\(r(e.targetFrame)) disp=\(d(e.targetDisplay))} after{sp=\(a.map{"\($0.spaceIDs)"} ?? "-") frame=\(r(a?.frame))} spaceMoved=\(a.map{ e.targetSpace == nil || $0.spaceIDs==[e.targetSpace!] }.map(String.init) ?? "-") pinned=\(e.tokenPinned == true)\(e.retried == true ? " retried=1" : "") detail=\"\(e.detail)\""+(e.check.map{ " check=\"\($0.prefix(300))\"" } ?? "")
         }
     }
 

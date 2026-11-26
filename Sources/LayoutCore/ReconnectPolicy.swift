@@ -138,7 +138,19 @@ public enum KeepAwakePolicy {
     /// with `sleep = 0`, so `.systemOnly` automatically upgrades to hold `PreventUserIdleDisplaySleep` while in clamshell mode.
     /// `.clamshellUnplugged` additionally sets system-wide `SleepDisabled` (`pmset -a disablesleep 1`) so closing the lid
     /// without AC power or an external monitor does not trigger kernel Clamshell Sleep.
-    public static func plan(mode: KeepAwakeMode,clamshell: Bool) -> KeepAwakePlan {
+    /// `externalDisplays` (0.6.18): with the lid closed and no external display there is no screen to keep on, and
+    /// declaring user activity on every display-sleep event only wakes the Mac again about every 10 s. The sleep
+    /// assertions stay; only the display wake is dropped.
+    public static func plan(mode: KeepAwakeMode,clamshell: Bool,externalDisplays: Int = 1) -> KeepAwakePlan {
+        var p=basePlan(mode:mode,clamshell:clamshell)
+        if clamshell && externalDisplays == 0 { p.wakeDisplayOnSleepEvent=false }
+        return p
+    }
+    /// Whether to declare user activity when the system wakes (same rule as on display sleep).
+    public static func declareActivityOnWake(mode: KeepAwakeMode,clamshell: Bool,externalDisplays: Int) -> Bool {
+        mode != .off && !(clamshell && externalDisplays == 0)
+    }
+    private static func basePlan(mode: KeepAwakeMode,clamshell: Bool) -> KeepAwakePlan {
         switch mode {
         case .off:
             return .inactive

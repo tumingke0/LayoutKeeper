@@ -118,7 +118,7 @@ extension Model {
         defer { restoring=false; windows.writesApproved=false }
         var journalURL: URL?
         let mover=permits.isEmpty ? nil : makeControlledMover(permits)
-        let report=ManualRestorer.execute(plan,windows:windows,spaces:mover,approved:true,polls:8,pause:{RunLoop.current.run(until:Date(timeIntervalSinceNow:0.12))},deferredBundles:deferredRestoreBundles,persist:{ journal in
+        let report=ManualRestorer.execute(plan,windows:windows,spaces:mover,approved:true,polls:8,pause:{RunLoop.current.run(until:Date(timeIntervalSinceNow:0.12))},deferredBundles:deferredRestoreBundles,retryFailedMoves:true,persist:{ journal in
             if let url=journalURL { try RestoreJournalStore.update(journal,at:url) }
             else {
                 guard let directory=self.layoutDirectory else { throw LayoutError.unsupported }

@@ -310,7 +310,11 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowD
         }
         NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.activeSpaceDidChangeNotification,object:nil,queue:.main) { [weak self] _ in self?.model.refresh(); self?.scheduleLiveCheck(after:0.8); self?.model.liveRecorder.kick(after:2,reason:"desk switch") }
         NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.didWakeNotification,object:nil,queue:.main) { [weak self] _ in
-            if let m=self?.model,m.keepAwakeMode != .off { _=m.sleepGuard.declareUserActivity(); m.refreshKeepAwake(reason:"system-wake") }
+            if let m=self?.model,m.keepAwakeMode != .off {
+                let external=MacEnvironment.displays().filter{ $0.role == .external }.count
+                if KeepAwakePolicy.declareActivityOnWake(mode:m.keepAwakeMode,clamshell:SystemSleepGuard.clamshellState(),externalDisplays:external) { _=m.sleepGuard.declareUserActivity() }
+                m.refreshKeepAwake(reason:"system-wake")
+            }
             self?.model.liveRecorder.screensChanged(); self?.model.liveRecorder.woke(); self?.reconnect?.note(.wake)
         }
         NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.screensDidWakeNotification,object:nil,queue:.main) { [weak self] _ in
@@ -324,7 +328,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowD
                 self?.model.revertArrangement(reason:"sleep")
                 self?.model.liveRecorder.screensChanged()
                 if notif.name == NSWorkspace.screensDidSleepNotification,let m=self?.model,m.keepAwakeMode != .off {
-                    let plan=KeepAwakePolicy.plan(mode:m.keepAwakeMode,clamshell:SystemSleepGuard.clamshellState())
+                    let plan=KeepAwakePolicy.plan(mode:m.keepAwakeMode,clamshell:SystemSleepGuard.clamshellState(),externalDisplays:MacEnvironment.displays().filter{ $0.role == .external }.count)
                     if plan.wakeDisplayOnSleepEvent {
                         _=m.sleepGuard.declareUserActivity()
                         m.logRestore("keep-awake: declared user activity on display sleep to prevent clamshell/display sleep")

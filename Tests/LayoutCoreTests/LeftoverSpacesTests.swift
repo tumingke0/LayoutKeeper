@@ -131,4 +131,21 @@ final class LeftoverSpacesTests: XCTestCase {
         XCTAssertFalse(AutoSpaces.removeEffective(stored:true))
     }
     func testBootTimeReadable() { XCTAssertGreaterThan(LeftoverSpaces.bootTime(),1_500_000_000) }
+
+    // MARK: 0.6.18 who blocks a batch
+    func testBlockersNameTheAppsOnTheBusyDesktops() {
+        let spaces=homeAttached()
+        let r=LeftoverSpaces.plan(officeBatch(),spaces:spaces,builtInToken:B,externalToken:HOME,occupied:[25,164,279],minimizedUnknown:0,bootTime:boot)
+        XCTAssertEqual(r,.failure(.hasWindows([7])))
+        let occ=[LeftoverSpaces.Occupant(space:164,token:"1631:900",app:"Antigravity"),LeftoverSpaces.Occupant(space:164,token:"1631:901",app:"Antigravity"),
+                 LeftoverSpaces.Occupant(space:25,token:"77:1",app:"Finder"),LeftoverSpaces.Occupant(space:279,token:"2:2",app:"Chrome")]
+        let b=LeftoverSpaces.blockers(positions:[7],spaces:spaces,builtInToken:B,occupants:occ)
+        XCTAssertEqual(b,[LeftoverSpaces.Blocker(position:7,apps:["Antigravity"],tokens:["1631:900","1631:901"])])
+        XCTAssertEqual(LeftoverSpaces.blockedText(b),"第 7 个桌面还有 Antigravity，移走后可删除")
+        XCTAssertEqual(LeftoverSpaces.blockersLog(b),"7: Antigravity 1631:900,1631:901")
+        XCTAssertEqual(LeftoverSpaces.blockers(positions:[99],spaces:spaces,builtInToken:B,occupants:occ),[])
+        let two=[LeftoverSpaces.Blocker(position:5,apps:["A"],tokens:[]),LeftoverSpaces.Blocker(position:6,apps:["B","A"],tokens:[])]
+        XCTAssertEqual(LeftoverSpaces.blockedText(two),"第 5、6 个桌面还有 A、B，移走后可删除")
+        XCTAssertEqual(LeftoverSpaces.blockedText([LeftoverSpaces.Blocker(position:5,apps:[],tokens:[])]),"第 5 个桌面还有 窗口，移走后可删除")
+    }
 }

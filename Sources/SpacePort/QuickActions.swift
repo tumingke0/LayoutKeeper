@@ -165,7 +165,10 @@ extension Model {
             switch f.reason {
             case .notResponding: return lk("%@ 没有响应，已跳过", name)
             case .changed: return lk("%@ 的窗口刚刚改变，没有移动", name)
-            case .failed: return lk("%@ 的窗口没能移到位，已放回原处", name)
+            case .failed:
+                // Name the desktop it is still on, so the user can find it (one retry already ran).
+                guard let d=f.desktop else { return lk("%@ 的窗口没能移到位，已放回原处", name) }
+                return f.onBuiltIn ? lk("%@ 的窗口没能移过去，还在内置屏第 %@ 个桌面", name, "\(d)") : lk("%@ 的窗口没能移过去，还在第 %@ 个桌面", name, "\(d)")
             }
         }
         let more=failures.count>parts.count && seen.count>3 ? lk("等") : ""

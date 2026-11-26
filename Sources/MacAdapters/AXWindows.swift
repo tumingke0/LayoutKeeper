@@ -273,10 +273,21 @@ public final class AXWindows: WindowBackend {
         let title=optionalAttribute(h.element,kAXTitleAttribute,token:token) as? String ?? ""
         let document=optionalAttribute(h.element,kAXDocumentAttribute,token:token)
         let path=(document as? String) ?? (document as? URL)?.absoluteString
-        let fullscreen=optionalAttribute(h.element,"AXFullScreen",token:token) as? Bool
-        let minimized=optionalAttribute(h.element,kAXMinimizedAttribute,token:token) as? Bool
-        let role=optionalAttribute(h.element,kAXRoleAttribute,token:token) as? String
-        let subrole=optionalAttribute(h.element,kAXSubroleAttribute,token:token) as? String
+        var fullscreen=optionalAttribute(h.element,"AXFullScreen",token:token) as? Bool
+        var minimized=optionalAttribute(h.element,kAXMinimizedAttribute,token:token) as? Bool
+        var role=optionalAttribute(h.element,kAXRoleAttribute,token:token) as? String
+        var subrole=optionalAttribute(h.element,kAXSubroleAttribute,token:token) as? String
+        // 0.6.18: during a restore an app that just moved a window to another display (Electron, Chrome) can miss one of
+        // these for a moment; read the missing ones again instead of calling the window "not ordinary".
+        if patientReads || writesApproved {
+            for _ in 0..<2 where fullscreen == nil || minimized == nil || role == nil || subrole == nil {
+                usleep(40_000)
+                if fullscreen == nil { fullscreen=optionalAttribute(h.element,"AXFullScreen",token:token) as? Bool }
+                if minimized == nil { minimized=optionalAttribute(h.element,kAXMinimizedAttribute,token:token) as? Bool }
+                if role == nil { role=optionalAttribute(h.element,kAXRoleAttribute,token:token) as? String }
+                if subrole == nil { subrole=optionalAttribute(h.element,kAXSubroleAttribute,token:token) as? String }
+            }
+        }
         if role==kAXWindowRole {count(.roleSupported,h.bundleID)}else{exclude(.roleUnsupported,h.bundleID)}
         if subrole==kAXStandardWindowSubrole {count(.subroleSupported,h.bundleID)}else{exclude(.subroleUnsupported,h.bundleID)}
         if minimized==false {count(.notMinimized,h.bundleID)}else if minimized==true {count(.minimized,h.bundleID)}else{exclude(.minimizedUnknown,h.bundleID)}
@@ -306,24 +317,43 @@ public final class AXWindows: WindowBackend {
         guard let bundleURL else { return false }
         return FileManager.default.fileExists(atPath:bundleURL.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path)
     }
+    /// 0.6.18: why a fresh read is not the window the caller read (nil = same window, same place and state).
+    /// The window itself is identified by its handle (pid + CoreGraphics window number, re-checked by `readWindow`) and
+    /// process start time; titles and documents are the caller's business (they may read differently for a moment).
+    static func freshProblem(_ fresh: ObservedWindow?,_ window: ObservedWindow,frameTolerance: Double,sameSpaces: Bool=true) -> String? {
+        guard let fresh else { return "window closed or its process changed" }
+        if fresh.selector.bundleID != window.selector.bundleID || fresh.processStartedAt != window.processStartedAt { return "another process" }
+        if sameSpaces && fresh.spaceIDs != window.spaceIDs { return "desktop changed \(window.spaceIDs)→\(fresh.spaceIDs)" }
+        if !fresh.frame.near(window.frame,tolerance:frameTolerance) { return "frame changed" }
+        if fresh.fullScreen { return "full screen" }
+        if fresh.minimized { return "minimized" }
+        if !fresh.ordinary { return "not read as an ordinary window" }
+        return nil
+    }
     public func verifiedMoveWindow(_ window: ObservedWindow) throws -> VerifiedAXWindow {
         guard writesApproved,AXIsProcessTrusted() else { throw LayoutError.permissionRequired }
-        guard let handle=handles[window.token],let fresh=try readWindow(token:window.token),fresh.selector==window.selector,
-              fresh.processStartedAt==window.processStartedAt,fresh.spaceIDs==window.spaceIDs,fresh.frame.near(window.frame,tolerance:0.01),
-              fresh.ordinary,!fresh.fullScreen,!fresh.minimized else { throw LayoutError.readbackUnavailable }
+        guard let handle=handles[window.token] else { throw RestoreCheckFailure("move","window handle missing") }
+        let fresh=try readWindow(token:window.token)
+        if let why=Self.freshProblem(fresh,window,frameTolerance:0.01) { throw RestoreCheckFailure("move",why,reading:ManualRestorer.describe(fresh)) }
         let rows=CGWindowListCopyWindowInfo(.optionIncludingWindow,handle.windowID) as? [[String:Any]] ?? []
         let matches=rows.filter{($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value==handle.windowID}
-        guard matches.count==1,let owner=matches[0][kCGWindowOwnerPID as String] as? NSNumber,owner.int32Value==handle.pid else { throw LayoutError.readbackUnavailable }
+        guard matches.count==1 else { throw RestoreCheckFailure("move","window server lists \(matches.count) windows with this number") }
+        guard let owner=matches[0][kCGWindowOwnerPID as String] as? NSNumber,owner.int32Value==handle.pid else { throw RestoreCheckFailure("move","window server owner differs") }
         // Moves need a known process start time; windows of apps without a launch date are read-only.
-        guard let startedAt=handle.launchedAt else { throw LayoutError.readbackUnavailable }
+        guard let startedAt=handle.launchedAt else { throw RestoreCheckFailure("move","app launch time unknown") }
+        guard let fresh else { throw RestoreCheckFailure("move","window closed") }
         return VerifiedAXWindow(element:handle.element,claim:WindowOwnershipClaim(token:window.token,axPID:handle.pid,cgPID:owner.int32Value,windowID:handle.windowID,processStartedAt:startedAt,bundleID:handle.bundleID),selector:fresh.selector)
     }
     public func setFrame(window: ObservedWindow, to frame: Rect) throws {
         guard writesApproved, AXIsProcessTrusted() else { throw LayoutError.permissionRequired }
-        guard frame.valid, let h=handles[window.token], let fresh=try readWindow(token:window.token), fresh.selector==window.selector,fresh.processStartedAt==window.processStartedAt,fresh.frame.near(window.frame,tolerance:0.01),
-              fresh.ordinary, !fresh.minimized, !fresh.fullScreen, fresh.spaceIDs==window.spaceIDs, fresh.spaceIDs.count==1 else { throw LayoutError.readbackUnavailable }
+        guard frame.valid else { throw RestoreCheckFailure("resize","target frame invalid") }
+        guard let h=handles[window.token] else { throw RestoreCheckFailure("resize","window handle missing") }
+        let fresh=try readWindow(token:window.token)
+        // The caller waited for two equal readings; allow a pixel of rounding.
+        if let why=Self.freshProblem(fresh,window,frameTolerance:1) { throw RestoreCheckFailure("resize",why,reading:ManualRestorer.describe(fresh)) }
+        guard let fresh,fresh.spaceIDs.count==1 else { throw RestoreCheckFailure("resize","not on exactly one desktop",reading:ManualRestorer.describe(fresh)) }
         var size=CGSize(width:frame.width,height:frame.height); var point=CGPoint(x:frame.x,y:frame.y)
-        guard let sizeValue=AXValueCreate(.cgSize,&size), let positionValue=AXValueCreate(.cgPoint,&point) else { throw LayoutError.readbackUnavailable }
+        guard let sizeValue=AXValueCreate(.cgSize,&size), let positionValue=AXValueCreate(.cgPoint,&point) else { throw RestoreCheckFailure("resize","could not build the AX values") }
         var movable=DarwinBoolean(false); var resizable=DarwinBoolean(false)
         guard AXUIElementIsAttributeSettable(h.element,kAXPositionAttribute as CFString,&movable) == .success,
               AXUIElementIsAttributeSettable(h.element,kAXSizeAttribute as CFString,&resizable) == .success, movable.boolValue, resizable.boolValue else { throw LayoutError.unsupported }
@@ -338,8 +368,8 @@ public final class AXWindows: WindowBackend {
             let status=step == .size ? AXUIElementSetAttributeValue(h.element,kAXSizeAttribute as CFString,sizeValue) : AXUIElementSetAttributeValue(h.element,kAXPositionAttribute as CFString,positionValue)
             guard status == .success else { throw AXFailure(operation:step == .size ? "AXSize" : "AXPosition",code:status.rawValue) }
             // Identity and Space must still hold between the two writes.
-            guard let current=try readWindow(token:window.token),current.selector==window.selector,current.processStartedAt==window.processStartedAt,
-                  current.ordinary,!current.fullScreen,!current.minimized,current.spaceIDs==window.spaceIDs else { throw LayoutError.readbackUnavailable }
+            let current=try readWindow(token:window.token)
+            if let why=Self.freshProblem(current,window,frameTolerance:.infinity) { throw RestoreCheckFailure("resize (\(step == .size ? "after size" : "after position"))",why,reading:ManualRestorer.describe(current)) }
         }
         func settled() -> Bool {
             for attempt in 0..<4 {
