@@ -53,7 +53,10 @@ public enum NoticeRouting {
     /// A set not listed here is registered on first use.
     public static let knownActionSets: [[NoticeAction]]=[
         [], [.view], [.retry,.view], [.restoreNow,.view], [.undo,.view], [.retry,.undo,.view],
-        [.restoreNow], [.undo], [.openMissionControl], [.openSettings], [.saveNow], [.removeLeftoverSpaces]
+        [.restoreNow], [.undo], [.openMissionControl], [.openSettings], [.saveNow], [.removeLeftoverSpaces],
+        // 0.6.18: restore result joined with the leftover-desktops prompt.
+        [.removeLeftoverSpaces,.view], [.removeLeftoverSpaces,.undo,.view], [.removeLeftoverSpaces,.restoreNow,.view],
+        [.retry,.view,.removeLeftoverSpaces], [.retry,.undo,.view,.removeLeftoverSpaces]
     ]
     /// macOS times the banner itself (about 5 s). A notice with a duration is removed from Notification Center after
     /// max(duration, this), so its buttons (e.g. Undo) don't outlive the moment, like the old in-app notice.

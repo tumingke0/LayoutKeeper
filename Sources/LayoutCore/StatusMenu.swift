@@ -98,10 +98,13 @@ public struct MenuState {
     public var inputMenu: InputMenu?
     /// 「清理键盘」 is running (the item can't be chosen again).
     public var keyboardCleaning=false
+    /// 0.6.18: empty desktops another monitor left on the built-in display, ready to delete (nil hides the item).
+    public var leftoverDeleteCount: Int?
     public init() {}
 }
 
 public enum StatusMenuModel {
+    public static let leftoverDeleteID="leftover.remove"
     public static let arrangementPrefix="arrange.p."
     public static let quickArrangementPrefix="arrange.q."
     static func arrangementMenu(_ a: ArrangementMenu) -> MenuItemModel {
@@ -150,6 +153,9 @@ public enum StatusMenuModel {
         var items=[MenuItemModel(kind:.status,id:"status",title:statusLine(s),symbol:s.monitorName == nil ? "display.trianglebadge.exclamationmark" : "display",enabled:false)]
         if let notice=s.pendingNotice {
             items.append(MenuItemModel(kind:.action,id:"notice",title:notice,symbol:"bell.badge",reason:NoticeRouting.menuSubtitle(s.pendingNoticeDetail)))
+        }
+        if let n=s.leftoverDeleteCount,n>0 {
+            items.append(MenuItemModel(kind:.action,id:leftoverDeleteID,title:lk("删除 %@ 个空桌面", "\(n)"),symbol:"trash",reason:lk("上一块屏留在内置屏上的")))
         }
         let saveBlock=blocker(s,needsLayout:false)
         items.append(MenuItemModel(kind:.action,id:"save",title:lk("保存当前布局"),symbol:"square.and.arrow.down",enabled:saveBlock == nil,reason:saveBlock,hotkey:s.hotkeys.shown(.save)))

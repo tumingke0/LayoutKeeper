@@ -204,6 +204,13 @@ public enum LeftoverSpaces {
         let names=apps.isEmpty ? lk("窗口") : apps.prefix(3).joined(separator:lk("、"))+(apps.count>3 ? lk("等") : "")
         return lk("第 %@ 个桌面还有 %@，移走后可删除", positions, names)
     }
+    /// A restore result notice with the delete prompt added: "已恢复 5 个窗口 · 内置屏还有 4 个空桌面".
+    public static func joinedTitle(restore: String,count: Int) -> String { restore+lk(" · 内置屏还有 %@ 个空桌面", "\(count)") }
+    /// Buttons of the joined notice: 删除 first, except after a failed restore where 重试 stays first.
+    public static func joinedActions(_ restore: [NoticeAction]) -> [NoticeAction] {
+        let rest=restore.filter{ $0 != .removeLeftoverSpaces }
+        return rest.first == .retry ? rest+[.removeLeftoverSpaces] : [.removeLeftoverSpaces]+rest
+    }
     /// For the restore log: "6: com.app 123:456, …".
     public static func blockersLog(_ blockers: [Blocker]) -> String {
         blockers.map{ "\($0.position): \($0.apps.joined(separator:"+")) \($0.tokens.joined(separator:","))" }.joined(separator:"; ")

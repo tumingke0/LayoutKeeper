@@ -21,12 +21,21 @@ final class LeftoverSpacesController {
         var failedTokens: () -> Set<String> = { [] }
         /// Runs the automatic restore again; false when it can't run now.
         var retryRestore: () -> Bool = { false }
+        /// The restore result notice still showing (a prompt right after it joins it instead of replacing it).
+        var recentRestoreNotice: () -> UserNotice? = { nil }
     }
     static let checkDelay: TimeInterval=3
     /// 0.6.18: while a batch is held up by windows, check again this often (no retry limit) and whenever desktops or
     /// windows change (`environmentChanged`, debounced).
     static let retryInterval: TimeInterval=60
     static let changeDelay: TimeInterval=2
+    /// A prompt this soon after a restore result is added to that notice.
+    static let mergeWindow: TimeInterval=30
+    /// Unanswered prompt: ask once more after this long (and again at the next attach).
+    static let reminderDelay: TimeInterval=30*60
+    /// Never two prompts for the same batch closer than this (several attach sessions in a row).
+    static let reaskGap: TimeInterval=120
+    static let launchDelay: TimeInterval=10
 
     private let env: Env
     private(set) var store: LeftoverStore
@@ -41,6 +50,12 @@ final class LeftoverSpacesController {
     private var blockedNotified=Set<String>()
     private var restoreRetried=Set<String>()
     private var lastLogged=""
+    /// The batch that may be deleted now: shown as a menu item until deleted, closed with × or no longer offerable.
+    private var offer: (batchID: String,count: Int)?
+    private var offerLogged=false
+    private var lastAsked=[String:Date]()
+    private var reminded=Set<String>()
+    private var reminderTimer: Timer?
 
     init(env: Env) {
         self.env=env
@@ -61,7 +76,7 @@ final class LeftoverSpacesController {
 
     /// The unplug settled (macOS has moved the desktops). `displayToken`: the monitor that just left.
     func recordUnplug(before: SpaceCensus,displayToken: String?) {
-        cancelTimer(); armed=false
+        cancelTimer(); armed=false; clearOffer("monitor unplugged"); cancelReminder()
         guard let displayToken else { log("unplug not recorded: the monitor that left is unknown"); return }
         guard let builtIn=Self.displayTokens().builtIn else { log("unplug not recorded: no built-in display"); return }
         guard let spaces=try? env.spaces.spaces(displays:MacEnvironment.displays()) else { log("unplug not recorded: Spaces unreadable"); return }
@@ -80,6 +95,7 @@ final class LeftoverSpacesController {
         guard r.store != store else { return }
         store=r.store; persist()
         for n in r.notes { log("\(n) (\(reason))") }
+        if let o=offer,!store.batches.contains(where:{ $0.id == o.batchID }) { clearOffer("batch gone (\(reason))"); cancelReminder() }
     }
 
     /// Developer test only (--test-leftover-cleanup): stores a made-up batch.
@@ -91,7 +107,10 @@ final class LeftoverSpacesController {
     func scheduleCheck(reason: String) {
         cancelTimer()
         let ext=Self.displayTokens().external
-        if ext != settledFor { settled=[]; blockedNotified=[]; restoreRetried=[]; settledFor=ext }
+        // 0.6.18: every attach is a new arrival (same monitor plugged in again too): forget what was asked and checked,
+        // so an unanswered batch is asked about again. Only the user's × (`dismissed`) stops that.
+        if ext != settledFor { settledFor=ext; clearOffer("another monitor") }
+        settled=[]; blockedNotified=[]; restoreRetried=[]; reminded=[]; cancelReminder()
         guard !store.batches.isEmpty else { armed=false; return }
         armed=true
         schedule(after:Self.checkDelay,reason:reason)
@@ -132,6 +151,7 @@ final class LeftoverSpacesController {
                 switch r {
                 case .success(let plan): self.lastLogged=""; self.ask(batch,plan,info:info); return
                 case .failure(let skip):
+                    if self.offer?.batchID == batch.id { self.clearOffer("\(skip)") }
                     var line="batch \(RestoreLog.d(batch.displayToken)) not offered: \(skip) [\(info)]"
                     if case .hasWindows(let positions)=skip {
                         let blockers=blockersFor(positions)
@@ -189,17 +209,73 @@ final class LeftoverSpacesController {
     private func ask(_ batch: LeftoverBatch,_ plan: LeftoverPlan,info: String) {
         settled.insert(batch.id)
         let id=batch.id, n=plan.ids.count
-        log("asking about batch \(RestoreLog.d(batch.displayToken)) desktops=\(plan.ids) [\(info)]")
-        var notice=UserNotice(title:Self.title(n),detail:Self.detail,actions:[UserNotice.Action(.removeLeftoverSpaces) { [weak self] in self?.confirmed(batchID:id,via:"notification") }],duration:0)
-        // Clicking the notification itself, or the menu item when banners are off, asks again in a dialog.
-        notice.open={ [weak self] in self?.confirmWithAlert(batchID:id,count:n) }
-        notice.onUserDismiss={ [weak self] in self?.dismiss(batchID:id) }
+        if offer?.batchID != id || offer?.count != n { offer=(id,n); offerLogged=false }
+        defer { scheduleReminder(id) }
+        if let last=lastAsked[id],Date().timeIntervalSince(last)<Self.reaskGap {
+            log("batch \(RestoreLog.d(batch.displayToken)) still deletable, asked \(Int(Date().timeIntervalSince(last)))s ago: no new notice (menu item stays)"); return
+        }
+        lastAsked[id]=Date()
+        let remove=UserNotice.Action(.removeLeftoverSpaces) { [weak self] in self?.confirmed(batchID:id,via:"notification") }
+        var notice: UserNotice
+        if let r=env.recentRestoreNotice() {
+            // One notice for both: the restore result keeps its text, buttons and click; deleting is added to it.
+            notice=r
+            notice.title=LeftoverSpaces.joinedTitle(restore:r.title,count:n)
+            // The first button is the one macOS shows: 删除, unless the restore needs 重试 (its meaning stays first).
+            notice.actions=LeftoverSpaces.joinedActions(r.actions.map(\.kind)).compactMap{ k in k == .removeLeftoverSpaces ? remove : r.actions.first{ $0.kind == k } }
+            notice.duration=0; notice.restoreResult=false
+            notice.onUserDismiss={ [weak self] in r.onUserDismiss?(); self?.dismiss(batchID:id) }
+            log("asking about batch \(RestoreLog.d(batch.displayToken)) desktops=\(plan.ids) [\(info)] (added to the restore notice)")
+        } else {
+            notice=UserNotice(title:Self.title(n),detail:Self.detail,actions:[remove],duration:0)
+            // Clicking the notification itself, or the menu item when banners are off, asks again in a dialog.
+            notice.open={ [weak self] in self?.confirmWithAlert(batchID:id,count:n) }
+            notice.onUserDismiss={ [weak self] in self?.dismiss(batchID:id) }
+            log("asking about batch \(RestoreLog.d(batch.displayToken)) desktops=\(plan.ids) [\(info)]")
+        }
         env.notify(notice)
     }
     func dismiss(batchID: String) {
         guard let i=store.batches.firstIndex(where:{ $0.id == batchID }) else { return }
         store.batches[i].dismissed=true; persist()
+        if offer?.batchID == batchID { clearOffer("user closed the notice") }
+        cancelReminder()
         log("user closed the notice: batch \(RestoreLog.d(store.batches[i].displayToken)) will not be asked again")
+    }
+
+    // MARK: menu item and reminder
+
+    private func clearOffer(_ why: String) {
+        guard let o=offer else { return }
+        offer=nil; offerLogged=false
+        log("menu item removed (\(o.count) desktops): \(why)")
+    }
+    /// Count for the menu item 「删除 N 个空桌面」, nil to hide it. Called each time the menu opens.
+    func menuOffer() -> Int? {
+        guard let o=offer,store.batches.contains(where:{ $0.id == o.batchID && !$0.dismissed }),
+              Self.displayTokens().external != nil,Self.displayTokens().external == settledFor,env.blocked() == nil else { return nil }
+        if !offerLogged { offerLogged=true; log("menu item shown: delete \(o.count) desktops") }
+        return o.count
+    }
+    func menuClicked() {
+        guard let o=offer else { log("menu item clicked but nothing to delete"); return }
+        log("menu item clicked: delete \(o.count) desktops")
+        confirmWithAlert(batchID:o.batchID,count:o.count)
+    }
+    private func cancelReminder() { reminderTimer?.invalidate(); reminderTimer=nil }
+    /// One more prompt after `reminderDelay` when the batch is still there and was not answered (once per arrival).
+    private func scheduleReminder(_ batchID: String) {
+        guard !reminded.contains(batchID),reminderTimer == nil else { return }
+        let t=Timer(timeInterval:Self.reminderDelay,repeats:false) { [weak self] _ in
+            guard let self else { return }
+            self.reminderTimer=nil
+            guard self.offer?.batchID == batchID,self.store.batches.contains(where:{ $0.id == batchID && !$0.dismissed }) else { return }
+            self.reminded.insert(batchID)
+            self.log("reminder: batch still not deleted after \(Int(Self.reminderDelay/60)) min, asking again")
+            self.lastAsked[batchID]=nil; self.settled.remove(batchID)
+            self.check(reason:"reminder")
+        }
+        reminderTimer=t; RunLoop.main.add(t,forMode:.common)
     }
     private func confirmWithAlert(batchID: String,count: Int) {
         let alert=NSAlert()
@@ -239,12 +315,14 @@ final class LeftoverSpacesController {
                 case .success(let n):
                     self.log("removed \(n) of \(plan.ids.count); switch back: \(back)")
                     self.store.batches.removeAll{ $0.id == batchID }; self.persist()
+                    if self.offer?.batchID == batchID { self.clearOffer("deleted") }; self.cancelReminder()
                     self.env.notify(UserNotice(title:lk("已删除 %@ 个空桌面", "\(n)"),duration:4))
                     completion?(true)
                 case .failure(let e):
                     self.log("remove failed (\(e.description.prefix(160))); switch back: \(back)")
                     // Never ask about a half-deleted batch again; the rest stays as it is.
                     if let i=self.store.batches.firstIndex(where:{ $0.id == batchID }) { self.store.batches[i].dismissed=true; self.persist() }
+                    if self.offer?.batchID == batchID { self.clearOffer("delete failed") }; self.cancelReminder()
                     self.prune(reason:"after failed remove")
                     self.env.notify(UserNotice(title:lk("没有删除：%@", e.description),duration:6))
                     completion?(false)
@@ -280,6 +358,7 @@ extension Model {
                 guard let self,self.quickBlocker(needsLayout:true) == nil else { return false }
                 if let notice=self.restoreNotice(self.directRestore(.automatic),trigger:.automatic) { self.notify?(notice) }
                 return true
-            }))
+            },
+            recentRestoreNotice:{ [weak self] in self?.recentRestoreNotice() ?? nil }))
     }
 }

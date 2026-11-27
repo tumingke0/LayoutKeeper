@@ -44,6 +44,7 @@ extension Model {
         s.arrangement=arrangementMenu()
         s.inputMenu=displayControl.inputMenuModel()
         s.keyboardCleaning=keyboardCleaning
+        s.leftoverDeleteCount=leftoverSpaces.menuOffer()
         return s
     }
     /// Why save/restore can't run right now (nil when it can).
@@ -116,6 +117,11 @@ extension Model {
     /// "3、4" for strip positions.
     static func positionList(_ p: [Int]) -> String { p.map(String.init).joined(separator:lk("、")) }
     func restoreNotice(_ o: DirectRestoreOutcome,trigger: RestoreTrigger) -> UserNotice? {
+        guard var n=restoreNoticeBody(o,trigger:trigger) else { return nil }
+        n.restoreResult=true
+        return n
+    }
+    private func restoreNoticeBody(_ o: DirectRestoreOutcome,trigger: RestoreTrigger) -> UserNotice? {
         // Clicking a result notice (or its 「查看」 button) opens the preview / results panel of this restore.
         let openResult: () -> Void={ [weak self] in self?.openPreviewPanel?(false) }
         let view=UserNotice.Action(.view,run:openResult)

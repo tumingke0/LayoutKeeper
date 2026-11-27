@@ -180,6 +180,8 @@ final class Model: ObservableObject {
     var notify: ((UserNotice) -> Void)?
     /// Latest notice macOS would not show as a banner; listed in the menu-bar menu until clicked or replaced.
     @Published var undeliveredNotice: UserNotice?
+    /// The restore result notice still showing (see `SystemNotifier.recentRestoreResult`).
+    var recentRestoreNotice: () -> UserNotice? = { nil }
     @Published var notificationPermission: NotificationPermission = .notDetermined
     var openPreviewPanel: ((Bool) -> Void)?
     var applyHotkeys: (() -> Void)?
@@ -278,6 +280,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowD
         NSApp.mainMenu=buildMainMenu()
         model.openSettings={ [weak self] tab in self?.showSettings(tab) }
         model.notify={ [weak self] notice in self?.notifier.show(notice) }
+        model.recentRestoreNotice={ [weak self] in self?.notifier.recentRestoreResult(within:LeftoverSpacesController.mergeWindow) }
         model.openPreviewPanel={ [weak self] rescan in self?.showPreviewPanel(rescan:rescan) }
         model.requestLiveCheck={ [weak self] in self?.scheduleLiveCheck(after:0.6,force:true) }
         model.openOnboarding={ [weak self] in self?.showOnboarding(.reopened) }
@@ -338,6 +341,8 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowD
             }
         }
         model.refresh(); model.refreshAuthorization(); model.refreshKeepAwake(reason:"launch")
+        // 0.6.18: a batch left from before this launch is checked once things settle (menu item / prompt).
+        DispatchQueue.main.asyncAfter(deadline:.now()+LeftoverSpacesController.launchDelay) { [weak self] in self?.model.leftoverSpaces.scheduleCheck(reason:"launch") }
         // First launch, or permission missing at launch (e.g. after a rebuild): the guide replaces the main window.
         if let reason=OnboardingPolicy.reasonAtLaunch(completed:Prefs.store?.bool(forKey:OnboardingPolicy.completedKey) ?? false,trusted:model.trusted) {
             showOnboarding(reason)
@@ -453,6 +458,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowD
         case "keepAwake.systemAndDisplay": model.keepAwakeMode = .systemAndDisplay
         case "keepAwake.clamshellUnplugged": model.keepAwakeMode = .clamshellUnplugged
         case "open": show()
+        case StatusMenuModel.leftoverDeleteID: DispatchQueue.main.async { [weak self] in self?.model.leftoverSpaces.menuClicked() }
         case "notice":
             let notice=model.undeliveredNotice; model.undeliveredNotice=nil
             if let open=notice?.open { open() } else { show() }

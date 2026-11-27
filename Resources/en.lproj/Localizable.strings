@@ -1041,3 +1041,6 @@
 "%@ 的窗口没能移过去，还在第 %@ 个桌面" = "%@'s window couldn't be moved and is still on desktop %@";
 "第 %@ 个桌面还有 %@，移走后可删除" = "Desktop %@ still has %@. Move it away to delete";
 "窗口" = "windows";
+"删除 %@ 个空桌面" = "Delete %@ empty desktops";
+"上一块屏留在内置屏上的" = "Left on the built-in display by the other monitor";
+" · 内置屏还有 %@ 个空桌面" = " · %@ empty desktops on the built-in display";

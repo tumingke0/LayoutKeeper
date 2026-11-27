@@ -291,4 +291,27 @@ final class MainWindowStateTests: XCTestCase {
         XCTAssertEqual(KeepAwakePolicy.plan(mode:.systemAndDisplay,clamshell:false,externalDisplays:0).wakeDisplayOnSleepEvent,true,"lid open: unchanged")
         XCTAssertFalse(KeepAwakePolicy.declareActivityOnWake(mode:.off,clamshell:false,externalDisplays:1))
     }
+
+    /// 0.6.18: 「删除 N 个空桌面」 sits right under the status line while a batch can be deleted.
+    func testLeftoverDeleteMenuItem() {
+        var s=MenuState(); s.monitorName="外屏"
+        XCTAssertNil(StatusMenuModel.build(s).first{ $0.id==StatusMenuModel.leftoverDeleteID })
+        s.leftoverDeleteCount=0
+        XCTAssertNil(StatusMenuModel.build(s).first{ $0.id==StatusMenuModel.leftoverDeleteID })
+        s.leftoverDeleteCount=4
+        let items=StatusMenuModel.build(s)
+        let item=items.first{ $0.id==StatusMenuModel.leftoverDeleteID }
+        XCTAssertEqual(item?.title,"删除 4 个空桌面"); XCTAssertEqual(item?.enabled,true)
+        XCTAssertEqual(items.firstIndex{ $0.id==StatusMenuModel.leftoverDeleteID },1)
+        XCTAssertEqual(LeftoverSpaces.joinedTitle(restore:"已恢复 5 个窗口",count:4),"已恢复 5 个窗口 · 内置屏还有 4 个空桌面")
+    }
+
+    func testJoinedNoticeButtons() {
+        XCTAssertEqual(LeftoverSpaces.joinedActions([.undo,.view]),[.removeLeftoverSpaces,.undo,.view])
+        XCTAssertEqual(LeftoverSpaces.joinedActions([.retry,.undo,.view]),[.retry,.undo,.view,.removeLeftoverSpaces])
+        XCTAssertEqual(LeftoverSpaces.joinedActions([]),[.removeLeftoverSpaces])
+        for set in [[NoticeAction.undo,.view],[.view],[.retry,.view],[.retry,.undo,.view],[.restoreNow,.view]] {
+            XCTAssertTrue(NoticeRouting.knownActionSets.contains(LeftoverSpaces.joinedActions(set)),"\(set)")
+        }
+    }
 }

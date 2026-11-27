@@ -24,6 +24,8 @@ struct UserNotice {
     var onDismiss: (() -> Void)?=nil
     /// Called only when the user closes the notification (the × or a swipe), not when it is replaced or expires.
     var onUserDismiss: (() -> Void)?=nil
+    /// 0.6.18: a restore result; a leftover-desktops prompt arriving right after it joins it instead of replacing it.
+    var restoreResult=false
 }
 
 /// Posts `UserNotice`s through UNUserNotificationCenter. One notice at a time, like the old in-app notice: a new one
@@ -42,6 +44,12 @@ final class SystemNotifier: NSObject, UNUserNotificationCenterDelegate {
     private var registered=Set<String>()
     private var categories=Set<UNNotificationCategory>()
     private var current: (id: String,notice: UserNotice)?
+    private var currentShownAt=Date.distantPast
+    /// The restore result still on screen / in Notification Center, if it was shown less than `within` seconds ago.
+    func recentRestoreResult(within: TimeInterval) -> UserNotice? {
+        guard let cur=current,cur.notice.restoreResult,Date().timeIntervalSince(currentShownAt)<=within else { return nil }
+        return cur.notice
+    }
     private var retentionTimer: Timer?
 
     override init() {
@@ -80,7 +88,7 @@ final class SystemNotifier: NSObject, UNUserNotificationCenterDelegate {
     func show(_ notice: UserNotice) {
         finishCurrent(removeDelivered:true)
         let id=UUID().uuidString
-        current=(id,notice)
+        current=(id,notice); currentShownAt=Date()
         if let r=NoticeRouting.retention(duration:notice.duration) {
             let t=Timer(timeInterval:r,repeats:false) { [weak self] _ in
                 guard let self,self.current?.id == id else { return }
