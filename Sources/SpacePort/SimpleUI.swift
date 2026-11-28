@@ -104,7 +104,11 @@ extension Model {
             captureInspection=record.captureReport;captureInspectionMonitorKey=config.identity.key
             guard !record.profile.windows.isEmpty else {
                 actionNote=ActionNote(icon:"exclamationmark.triangle.fill",text:lk("没有读到可保存的窗口"),tone:.warning)
-                externalMessage=windows.issues.isEmpty ? (config.identity.isBuiltInOnly ? lk("没有读到可保存的内屏窗口。请在内屏打开普通软件窗口，再保存。") : lk("没有读到可保存的外接屏窗口。请在外接屏打开普通软件窗口，再保存。")) : lk("没有读到可保存的外接屏窗口。本次有窗口信息读取失败，可以稍后重试。")
+                if config.identity.isBuiltInOnly {
+                    externalMessage=windows.issues.isEmpty ? lk("没有读到可保存的内屏窗口。请在内屏打开普通软件窗口，再保存。") : lk("没有读到可保存的内屏窗口。本次有窗口信息读取失败，可以稍后重试。")
+                } else {
+                    externalMessage=windows.issues.isEmpty ? lk("没有读到可保存的外接屏窗口。请在外接屏打开普通软件窗口，再保存。") : lk("没有读到可保存的外接屏窗口。本次有窗口信息读取失败，可以稍后重试。")
+                }
                 message=record.captureReport?.json() ?? "{}";return .failed(lk("没有读到可保存的窗口"))
             }
             phase = .writeRecord

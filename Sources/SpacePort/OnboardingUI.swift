@@ -201,7 +201,7 @@ struct OnboardingView: View {
                     }
                 }
             } else {
-                header("display",lk("接上外接屏后保存"),lk("现在没有可用的显示配置。LayoutKeeper 按显示配置记住布局：只用内屏时保存内屏布局，接上外接屏后摆好窗口，用菜单栏“保存当前布局”或 ⌃⌥⌘S 保存。"))
+                header("display",lk("目前只支持一块外接屏"),lk("检测到多块外接屏。请先拔到只剩一块外接屏（或只用内屏），这里就能直接保存第一份布局；也可以以后用菜单栏“保存当前布局”或 ⌃⌥⌘S 保存。"))
                 if controller.reminderSet {
                     Label(lk("好的，下次接上没有保存过布局的外接屏时会提醒你"),systemImage:"bell.badge").font(.callout).foregroundStyle(Tone.success.color)
                 } else {

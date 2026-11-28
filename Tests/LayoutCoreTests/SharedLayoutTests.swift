@@ -112,4 +112,24 @@ final class SharedLayoutTests: XCTestCase {
         try MonitorLayoutStore.save(MonitorLayoutRecord(monitor:home,savedAt:Date(timeIntervalSince1970:200),profile:Profile(location:"h",windows:[saved("app.b","B",slot:1)])),to:library.currentURL(home.key))
         XCTAssertEqual(try SharedLayout.seed(library:library,preferredKey:"monitor-unknown"),home.key)
     }
+    func testSeedSkipsBuiltInOnlyLayout() throws {
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("screens")
+        defer { try? FileManager.default.removeItem(at:root.deletingLastPathComponent()) }
+        let library=ScreenLibrary(root:root)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+        let builtInWindow=SavedWindow(selector:WindowSelector(bundleID:"app.bi",title:"BI"),displayRole:.builtIn,desktopLabel:"组-1",normalizedFrame:Rect(0.1,0.1,0.5,0.5),desktopIndex:1)
+        let builtInRecord=MonitorLayoutRecord(monitor:.builtInOnly,savedAt:Date(timeIntervalSince1970:300),profile:Profile(location:"内屏",windows:[builtInWindow]))
+        try MonitorLayoutStore.save(builtInRecord,to:library.currentURL(MonitorIdentity.builtInOnlyKey))
+        // Only built-in-only exists: nothing external to seed from.
+        XCTAssertNil(try SharedLayout.seed(library:library,preferredKey:nil))
+        XCTAssertNil(try SharedLayout.seed(library:library,preferredKey:MonitorIdentity.builtInOnlyKey))
+        XCTAssertFalse(FileManager.default.fileExists(atPath:library.currentURL(MonitorIdentity.sharedExternalKey).path))
+        // External layout is older than built-in-only: seed still picks the external layout and validates cleanly.
+        let officeRecord=MonitorLayoutRecord(monitor:office,savedAt:Date(timeIntervalSince1970:100),profile:Profile(location:"o",windows:[saved("app.a","A",slot:2)]))
+        try MonitorLayoutStore.save(officeRecord,to:library.currentURL(office.key))
+        XCTAssertEqual(try SharedLayout.seed(library:library,preferredKey:nil),office.key)
+        let seeded=try MonitorLayoutStore.load(from:library.currentURL(MonitorIdentity.sharedExternalKey))
+        XCTAssertTrue(seeded.monitor.isSharedExternal)
+        XCTAssertEqual(seeded.profile.windows.map(\.displayRole),[.external])
+    }
 }

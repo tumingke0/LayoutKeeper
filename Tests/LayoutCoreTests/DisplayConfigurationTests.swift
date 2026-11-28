@@ -100,4 +100,34 @@ final class DisplayConfigurationTests: XCTestCase {
         XCTAssertEqual(plan.entries.first?.status,.ready)
         XCTAssertEqual(plan.entries.first?.targetSpace,71)
     }
+
+    func testBuiltInStringsExistInEnglishTable() throws {
+        let root=URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let url=root.appendingPathComponent("Resources/en.lproj/Localizable.strings")
+        let table=try XCTUnwrap(NSDictionary(contentsOf:url) as? [String:String],"Localizable.strings must parse as a valid strings plist")
+        let required=[
+            "仅内屏",
+            "仅用内屏，还没有保存过内屏布局。先把窗口摆好，再点「保存布局」。",
+            "内屏还没有保存布局",
+            "内屏还没有保存过布局。先把窗口摆好，再点「保存布局」。",
+            "内屏现在不是当前配置（已接外接屏），拔掉外接屏后才能应用版式",
+            "保存布局：%@",
+            "布局读取：%@",
+            "把内屏上各个桌面的窗口摆好，然后保存。以后拔掉外接屏回到内屏时，就能一键恢复（菜单栏或 ⌃⌥⌘R）。",
+            "更新内屏布局？",
+            "检测到多块外接屏。请先拔到只剩一块外接屏（或只用内屏），这里就能直接保存第一份布局；也可以以后用菜单栏“保存当前布局”或 ⌃⌥⌘S 保存。",
+            "没有可保存的显示配置（目前只支持内置屏加一个外接屏）",
+            "没有检测到显示屏",
+            "没有检测到显示屏。",
+            "没有读到可保存的内屏窗口。本次有窗口信息读取失败，可以稍后重试。",
+            "没有读到可保存的内屏窗口。请在内屏打开普通软件窗口，再保存。"
+        ]
+        for key in required {
+            let value=try XCTUnwrap(table[key],"Missing English translation for: \(key)")
+            XCTAssertFalse(value.isEmpty)
+            let expectedArgs=key.components(separatedBy:"%@").count-1
+            let actualArgs=value.components(separatedBy:"%@").count-1
+            XCTAssertEqual(actualArgs,expectedArgs,"Placeholder count mismatch for: \(key)")
+        }
+    }
 }

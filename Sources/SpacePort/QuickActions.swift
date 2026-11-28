@@ -33,7 +33,7 @@ extension Model {
         s.windowCount=externalRecord?.profile.windows.count; s.savedAt=externalRecord?.savedAt
         s.trusted=trusted; s.busy=busy; s.canUndo=lastRestoreJournal?.canUndo == true
         s.globalMode=autoRestoreMode
-        s.monitorChoice=currentExternalMonitor.flatMap{ monitorPreferences.restore($0.identity.key) }
+        s.monitorChoice=currentConfiguration.flatMap{ monitorPreferences.restore($0.identity.key) }
         s.keepAwakeMode=keepAwakeMode
         if let key=currentConfiguration?.identity.key {
             let list=selectedScreenKey==key ? namedLayouts : (screenLibrary?.namedLayouts(key) ?? [])

@@ -43,7 +43,7 @@ public enum SharedLayout {
         let fm=FileManager.default
         let target=library.currentURL(MonitorIdentity.sharedExternalKey)
         guard !fm.fileExists(atPath:target.path) else { return nil }
-        let candidates=library.screens(connectedKey:preferredKey) { $0.name }.filter { !$0.monitor.isSharedExternal }
+        let candidates=library.screens(connectedKey:preferredKey) { $0.name }.filter { !$0.monitor.isSharedExternal && !$0.monitor.isBuiltInOnly }
         guard let source=candidates.first(where:{ $0.key==preferredKey }) ?? candidates.first else { return nil }
         var record=try MonitorLayoutStore.load(from:library.currentURL(source.key))
         record.monitor = .sharedExternal
