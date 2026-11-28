@@ -69,7 +69,7 @@ final class SceneController: ObservableObject {
     func blockReason() -> String? {
         guard let model else { return nil }
         if running { return lk("有场景正在运行") }
-        if model.busy || model.showingQuickRestore || model.autoSpaces.running || model.tidy.running || model.ownArrangementChange() || model.resolution.busyReason() != nil { return lk("正在处理上一个操作") }
+        if model.busy || model.showingQuickRestore || model.autoSpaces.running || model.tidy.running || model.autoTile.isPlacing || model.ownArrangementChange() || model.resolution.busyReason() != nil { return lk("正在处理上一个操作") }
         if model.attachInProgress() { return lk("正在恢复窗口，稍后再试") }
         return nil
     }

@@ -176,6 +176,7 @@ final class Model: ObservableObject {
     lazy var relaunch=RelaunchRestore(model:self)
     /// 「整理当前屏幕」 (on request only).
     lazy var tidy=TidyController(model:self)
+    lazy var autoTile=AutoTileController(model:self)
     /// 「场景」.
     lazy var scenes=SceneController(model:self)
     var showArrangementConfirm: ((ArrangementPreview) -> Void)?
@@ -198,6 +199,8 @@ final class Model: ObservableObject {
     var applyHotkeys: (() -> Void)?
     var openOnboarding: (() -> Void)?
     var suspendHotkeys: ((Bool) -> Void)?
+    /// Registers the global hotkeys again (自动整理 turned on or off for the first or last screen).
+    var reapplyHotkeys: (() -> Void)?
     var requestLiveCheck: (() -> Void)?
     /// Separate reader so background status checks never replace the handles a restore/undo relies on.
     /// 0.6.9: continuous record of the external windows (frozen at unplug) and the record an attach restores from.
@@ -308,6 +311,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowD
         }
         model.hideArrangementConfirm={ [weak self] in self?.arrangementPanel.close() }
         model.applyHotkeys={ [weak self] in self?.applyHotkeys() }
+        model.reapplyHotkeys={ [weak self] in self?.applyHotkeys() }
         model.suspendHotkeys={ [weak self] suspended in
             guard let self else { return }
             if suspended { self.hotkeys.unregisterAll() } else { self.applyHotkeys() }
@@ -358,6 +362,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowD
             }
         }
         model.refresh(); model.refreshAuthorization(); model.refreshKeepAwake(reason:"launch")
+        model.autoTile.start()
         // 0.6.18: a batch left from before this launch is checked once things settle (menu item / prompt).
         DispatchQueue.main.asyncAfter(deadline:.now()+LeftoverSpacesController.launchDelay) { [weak self] in self?.model.leftoverSpaces.scheduleCheck(reason:"launch") }
         // First launch, or permission missing at launch (e.g. after a rebuild): the guide replaces the main window.
@@ -415,7 +420,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowD
     func applyHotkeys() {
         // Paused while the keyboard is locked for cleaning; re-applied when it ends.
         if keyboardCleaner.isLocked { return }
-        let result=hotkeys.apply(model.hotkeySettings,presets:model.arrangementPresets)
+        let result=hotkeys.apply(model.hotkeySettings.registering(autoTileOn:model.autoTile.settings.anyOn),presets:model.arrangementPresets)
         model.hotkeyStatus=result.actions; model.arrangementHotkeyStatus=result.presets
     }
     func showOnboarding(_ reason: OnboardingReason) {
@@ -459,7 +464,8 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowD
     }
     func perform(hotkey action: HotkeyAction) {
         guard model.recordingHotkey == nil,model.recordingPresetHotkey == nil else { return }
-        switch action { case .save: run("save"); case .restore: run("restore"); case .undo: run("undo"); case .tidy: run("tidy"); case .undoTidy: run("undoTidy") }
+        switch action { case .save: run("save"); case .restore: run("restore"); case .undo: run("undo"); case .tidy: run("tidy"); case .undoTidy: run("undoTidy")
+        case .autoTileSwap: run("autoTileSwap"); case .autoTilePromote: run("autoTilePromote"); case .autoTilePause: run(AutoTileMenu.pauseID) }
     }
     @objc func menuAction(_ sender: NSMenuItem) { if let id=sender.representedObject as? String { run(id) } }
     func run(_ id: String) {
@@ -470,6 +476,10 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowD
         case "undo": if debounce(id) { model.quickUndo() }
         case "tidy": if debounce(id) { model.tidy.tidy() }
         case "undoTidy": if debounce(id) { model.tidy.undo() }
+        case "autoTileSwap": if debounce(id) { model.autoTile.swapWithNext() }
+        case "autoTilePromote": if debounce(id) { model.autoTile.promote() }
+        case AutoTileMenu.settingsID: showSettings(.general)
+        case let t where t.hasPrefix("autoTile-"): if debounce(t) { model.autoTile.menuAction(t) }
         case SceneMenu.undoID: if debounce(id) { model.scenes.undoLast() }
         case SceneMenu.manageID: showSettings(.scenes)
         case let s where s.hasPrefix(SceneMenu.runPrefix): if debounce("scene") { model.scenes.run(id:String(s.dropFirst(SceneMenu.runPrefix.count)),reason:"menu") }

@@ -110,6 +110,8 @@ public struct MenuState {
     public var scenes: SceneMenu?
     /// 04-b 「当前外接屏」 (multi-monitor beta, two or more external monitors); nil hides it and keeps the old status line.
     public var monitorFocus: MonitorFocusMenu?
+    /// 「自动整理」 submenu; nil hides it.
+    public var autoTile: AutoTileMenu?
     public init() {}
 }
 
@@ -185,6 +187,7 @@ public enum StatusMenuModel {
         if s.canUndoTidy {
             items.append(MenuItemModel(kind:.action,id:"undoTidy",title:lk("撤销整理"),symbol:"arrow.uturn.left.circle",enabled:s.tidyBlock == nil,reason:s.tidyBlock,hotkey:s.hotkeys.shown(.undoTidy)))
         }
+        if let t=s.autoTile { items.append(t.item) }
         if s.monitorName != nil,!s.layouts.isEmpty {
             let block=blocker(s,needsLayout:false)
             var children=s.layouts.enumerated().map { i,l in

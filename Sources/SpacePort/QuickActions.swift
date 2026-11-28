@@ -49,6 +49,7 @@ extension Model {
         s.keyboardCleaning=keyboardCleaning
         s.leftoverDeleteCount=leftoverSpaces.menuOffer()
         s.monitorFocus=monitorFocusMenu()
+        s.autoTile=RenderMode.snapshot ? nil : autoTile.menu(hotkeys:hotkeySettings)
         return s
     }
     /// Why save/restore can't run right now (nil when it can).

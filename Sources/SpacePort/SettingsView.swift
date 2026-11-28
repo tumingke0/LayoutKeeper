@@ -87,6 +87,7 @@ struct GeneralSettings: View {
                 }
             }
             RelaunchSettingsSection(controller:model.relaunch)
+            AutoTileSettingsSection(controller:model.autoTile)
             Section(lk("防休眠")) {
                 Picker(lk("模式"),selection:$model.keepAwakeMode) { ForEach(KeepAwakeMode.allCases,id:\.self) { Text($0.title).tag($0) } }
                 Text(model.keepAwakeMode.subtitle)
@@ -269,6 +270,8 @@ struct HotkeyRow: View {
             }
             if let message=problem ?? model.hotkeyStatus[action]?.message {
                 Label(message,systemImage:"exclamationmark.triangle.fill").font(.caption).foregroundStyle(Tone.warning.color)
+            } else if action.isAutoTile && !model.autoTile.settings.anyOn {
+                Text(lk("给一块屏幕打开自动整理后生效")).font(.caption).foregroundStyle(.secondary)
             }
         }
         .onDisappear { if recording { stop() } }

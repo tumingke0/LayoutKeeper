@@ -28,7 +28,7 @@ final class TidyController {
     func blockReason() -> String? {
         guard let model else { return nil }
         if !model.trusted { return lk("需要辅助功能权限") }
-        if running || model.busy || model.showingQuickRestore || model.autoSpaces.running || model.scenes.isActive || model.ownArrangementChange() || model.resolution.busyReason() != nil { return lk("正在处理上一个操作") }
+        if running || model.autoTile.isPlacing || model.busy || model.showingQuickRestore || model.autoSpaces.running || model.scenes.isActive || model.ownArrangementChange() || model.resolution.busyReason() != nil { return lk("正在处理上一个操作") }
         if model.attachInProgress() { return lk("正在恢复窗口，稍后再试") }
         return nil
     }

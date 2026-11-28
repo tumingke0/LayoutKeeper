@@ -50,36 +50,58 @@ public struct Hotkey: Codable, Hashable {
 }
 
 public enum HotkeyAction: String, CaseIterable, Codable {
-    case save, restore, undo, tidy, undoTidy
+    case save, restore, undo, tidy, undoTidy, autoTileSwap, autoTilePromote, autoTilePause
     public var title: String {
         switch self {
         case .save: return lk("保存当前布局"); case .restore: return lk("恢复布局"); case .undo: return lk("撤销上次恢复")
         case .tidy: return lk("整理当前屏幕"); case .undoTidy: return lk("撤销整理")
+        case .autoTileSwap: return lk("与下一个窗口互换位置"); case .autoTilePromote: return lk("设为大窗口"); case .autoTilePause: return lk("暂停或继续自动整理")
         }
     }
+}
+
+extension HotkeyAction {
+    /// Registered only while 自动整理 is on for some screen, so with it off no new key is taken from other apps.
+    public var isAutoTile: Bool { self == .autoTileSwap || self == .autoTilePromote || self == .autoTilePause }
 }
 
 public struct HotkeySettings: Codable, Equatable {
     public var enabled=true
     public var keys: [HotkeyAction:Hotkey]
-    /// 1: 整理当前屏幕 and 撤销整理 were added. Settings saved before that get their default keys once.
-    public var version=1
+    /// 1: 整理当前屏幕 and 撤销整理 were added. 2: the three 自动整理 keys. Settings saved before get the new default keys once
+    /// (a key already used for something else is left unset).
+    public var version=2
     public init(enabled: Bool = true, keys: [HotkeyAction:Hotkey]) { self.enabled=enabled; self.keys=keys }
     enum CodingKeys: String, CodingKey { case enabled, keys, version }
     public init(from decoder: Decoder) throws {
         let c=try decoder.container(keyedBy:CodingKeys.self)
         enabled=try c.decodeIfPresent(Bool.self,forKey:.enabled) ?? true
         keys=try c.decode([HotkeyAction:Hotkey].self,forKey:.keys)
-        if (try c.decodeIfPresent(Int.self,forKey:.version) ?? 0)<1 {
+        let saved=try c.decodeIfPresent(Int.self,forKey:.version) ?? 0
+        if saved<1 {
             for (action,key) in Self.addedInV1 where keys[action] == nil { keys[action]=key }
         }
-        version=1
+        if saved<2 {
+            for action in [HotkeyAction.autoTileSwap,.autoTilePromote,.autoTilePause] where keys[action] == nil {
+                if let key=Self.addedInV2[action],!keys.values.contains(key) { keys[action]=key }
+            }
+        }
+        version=2
     }
     /// ⌃⌥⌘T tidy, ⌃⌥⌘U undo tidy.
     static let addedInV1: [HotkeyAction:Hotkey]=[.tidy:Hotkey(keyCode:17,modifiers:Hotkey.hyper),.undoTidy:Hotkey(keyCode:32,modifiers:Hotkey.hyper)]
-    /// ⌃⌥⌘S / ⌃⌥⌘R / ⌃⌥⌘Z / ⌃⌥⌘T / ⌃⌥⌘U.
+    /// ⌃⌥⌘N swap with next, ⌃⌥⌘M make big, ⌃⌥⌘P pause or resume. Clear of ours and of Shoji's ⌃⌥T.
+    static let addedInV2: [HotkeyAction:Hotkey]=[.autoTileSwap:Hotkey(keyCode:45,modifiers:Hotkey.hyper),.autoTilePromote:Hotkey(keyCode:46,modifiers:Hotkey.hyper),.autoTilePause:Hotkey(keyCode:35,modifiers:Hotkey.hyper)]
+    /// ⌃⌥⌘S / ⌃⌥⌘R / ⌃⌥⌘Z / ⌃⌥⌘T / ⌃⌥⌘U / ⌃⌥⌘N / ⌃⌥⌘M / ⌃⌥⌘P.
     public static let defaults=HotkeySettings(keys:[.save:Hotkey(keyCode:1,modifiers:Hotkey.hyper),.restore:Hotkey(keyCode:15,modifiers:Hotkey.hyper),.undo:Hotkey(keyCode:6,modifiers:Hotkey.hyper),
-                                                     .tidy:Hotkey(keyCode:17,modifiers:Hotkey.hyper),.undoTidy:Hotkey(keyCode:32,modifiers:Hotkey.hyper)])
+                                                     .tidy:Hotkey(keyCode:17,modifiers:Hotkey.hyper),.undoTidy:Hotkey(keyCode:32,modifiers:Hotkey.hyper),
+                                                     .autoTileSwap:Hotkey(keyCode:45,modifiers:Hotkey.hyper),.autoTilePromote:Hotkey(keyCode:46,modifiers:Hotkey.hyper),.autoTilePause:Hotkey(keyCode:35,modifiers:Hotkey.hyper)])
+    /// What goes to the system: the 自动整理 keys are left out while it is off everywhere.
+    public func registering(autoTileOn: Bool) -> HotkeySettings {
+        guard !autoTileOn else { return self }
+        var s=self; for a in HotkeyAction.allCases where a.isAutoTile { s.keys[a]=nil }
+        return s
+    }
     /// The shortcut to show in menus (nil when hotkeys are off or the key is cleared).
     public func shown(_ action: HotkeyAction) -> Hotkey? { enabled ? keys[action] : nil }
 }

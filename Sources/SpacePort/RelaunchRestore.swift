@@ -62,6 +62,7 @@ final class RelaunchRestore: ObservableObject {
         if !model.trusted { return "no permission" }
         if model.attachInProgress() { return "attach session" }
         if model.tidy.isActive { return "tidy screen" }
+        if model.autoTile.isActive { return "auto tile" }
         if model.scenes.isActive { return "scene" }
         if model.busy || model.showingQuickRestore || model.autoSpaces.running { return "busy" }
         if model.ownArrangementChange() { return "display change" }
@@ -177,6 +178,8 @@ final class RelaunchRestore: ObservableObject {
         var lastFrames=[String:Rect](); var stableRounds=0
     }
     private var jobs=[pid_t:Job]()
+    /// Putting windows of a reopened app back right now (自动整理 waits).
+    var isPlacing: Bool { !jobs.isEmpty }
     private var handled=Set<pid_t>()
     private var storm=LaunchStorm()
     private var launchObserver: NSObjectProtocol?
