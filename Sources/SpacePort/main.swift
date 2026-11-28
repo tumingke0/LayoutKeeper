@@ -37,6 +37,9 @@ final class Model: ObservableObject {
     /// Saved-screens sidebar (0.6.0). The connected screen is listed even before its first save.
     @Published var savedScreens: [SavedScreen]=[]
     @Published var selectedScreenKey: String?
+    /// 04-b: external monitor chosen in 「当前外接屏」 / the sidebar (multi-monitor beta only).
+    @Published var focusedMonitorKey: String?
+    @Published var multiMonitorBeta=false
     @Published var selectedRecord: MonitorLayoutRecord?
     @Published var screenVersions: [LayoutVersion]=[]
     @Published var namedLayouts: [NamedLayout]=[]
@@ -280,6 +283,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowD
         MonitorRecognition.layoutMode=model.layoutMode
         // 04: 「多块外接屏（测试）」, off unless the user turned it on.
         MultiMonitorBeta.enabled = !RenderMode.snapshot && (Prefs.store?.bool(forKey:MultiMonitorBeta.preferenceKey) ?? false)
+        model.multiMonitorBeta=MultiMonitorBeta.enabled
         model.configureEmptyWindowTrial()
         model.migrateArrangementPresets()
         updater=AppUpdater.makeIfConfigured(); model.updater=updater
@@ -495,6 +499,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowD
             if debounce(quick),let edge=ArrangementEdge(rawValue:String(quick.dropFirst(StatusMenuModel.quickArrangementPrefix.count))) {
                 model.applyQuickArrangement(edge:edge,source:"menu")
             }
+        case let f where f.hasPrefix(MonitorFocusMenu.prefix): if let i=Int(f.dropFirst(MonitorFocusMenu.prefix.count)) { model.focusMonitor(at:i) }
         case let res where res.hasPrefix(ResolutionMenu.prefix): if debounce(res) { model.resolution.menuAction(res) }
         case let preset where preset.hasPrefix(StatusMenuModel.arrangementPrefix):
             if debounce(preset) { model.applyArrangement(String(preset.dropFirst(StatusMenuModel.arrangementPrefix.count)),source:"menu") }

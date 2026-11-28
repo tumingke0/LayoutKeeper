@@ -25,7 +25,7 @@ extension Model {
         quickPlan=nil; quickResults=[:]; quickChoices=[:]; quickSnapshot=nil; quickRecord=nil; quickContext=nil
         refreshAuthorization()
         guard trusted else { quickMessage=accessState.guidance; logRestore("prepare: exit — Accessibility permission missing"); return false }
-        guard let monitor=currentExternalMonitor else { logRestore("prepare: exit — no single external monitor (externals=\(externalMonitors.count))"); quickMessage=externalMonitors.isEmpty ? lk("没有检测到外接屏。") : lk("目前只支持同时连接一块外接屏。"); return false }
+        guard let monitor=currentExternalMonitor else { logRestore("prepare: exit — no single external monitor (externals=\(externalMonitors.count))"); quickMessage=externalMonitors.isEmpty ? lk("没有检测到外接屏。") : MultiMonitorBeta.enabled ? lk("同型号的屏这一版还不能分别保存布局。") : lk("目前只支持同时连接一块外接屏。"); return false }
         do {
             let url=try monitorRecordURL(monitor.identity)
             var saved: MonitorLayoutRecord?
@@ -45,7 +45,7 @@ extension Model {
             windows.patientReads=true; defer { windows.patientReads=false }
             let snapshot=try externalLayoutSnapshot()
             let current=MonitorRecognition.externalMonitors()
-            guard current.count==1,current[0].identity.key==monitor.identity.key,current[0].runtimeDisplayToken==monitor.runtimeDisplayToken else { logRestore("prepare: exit — monitor changed during scan (now \(current.map{ "\($0.identity.key)@\(RestoreLog.d($0.runtimeDisplayToken))" }))"); throw LayoutError.readbackUnavailable }
+            guard stillConnected(monitor.identity.key,token:monitor.runtimeDisplayToken,current:current) else { logRestore("prepare: exit — monitor changed during scan (now \(current.map{ "\($0.identity.key)@\(RestoreLog.d($0.runtimeDisplayToken))" }))"); throw LayoutError.readbackUnavailable }
             logRestore("prepare: scanned windows=\(snapshot.windows.count) issues=\(windows.issues.count) crossSpace=\(crossSpaceEnabled) shared=\(monitor.identity.isSharedExternal)")
             guard let effective=effectiveLayout(monitor:monitor.identity,saved:saved,snapshot:snapshot) else { throw LayoutError.invalidProfile }
             logRestore("prepare: restoring from \(arrival == nil ? "saved layout" : "live record + saved layout") windows=\(effective.record.profile.windows.count)")
@@ -90,7 +90,7 @@ extension Model {
         do {
             fresh=try externalLayoutSnapshot()
             let current=MonitorRecognition.externalMonitors()
-            guard current.count==1,current[0].identity.key==monitor.key,current[0].runtimeDisplayToken==display else { logRestore("execute: exit — monitor changed before execution"); throw LayoutError.readbackUnavailable }
+            guard stillConnected(monitor.key,token:display,current:current) else { logRestore("execute: exit — monitor changed before execution"); throw LayoutError.readbackUnavailable }
         } catch { quickMessage=lk("执行前重新读取窗口失败，没有移动任何窗口：%@", "\(error)"); logRestore("execute: re-read failed (\(String(describing:error).prefix(80)))"); return (0,0) }
         _=record
         // Identification happened once, in the preview. Here only check that each chosen window still exists.

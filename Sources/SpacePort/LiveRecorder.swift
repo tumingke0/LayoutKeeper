@@ -82,7 +82,7 @@ final class LiveRecorder {
         if model.busy || model.showingQuickRestore || model.autoSpaces.running { return "busy" }
         // LayoutKeeper's own arrangement switch (busy covers the confirmation): windows move with their screens.
         if model.ownArrangementChange() { return "arrangement change" }
-        if MonitorRecognition.physicalExternalMonitors().count != 1 || model.currentExternalMonitor == nil { return "not exactly one external" }
+        if MonitorRecognition.physicalExternalMonitors().count != 1 || model.singleExternalMonitor == nil { return "not exactly one external" }
         return nil
     }
     private func reportTrustReason(_ reason: String?,previous: LiveLayoutRecord?) {
@@ -92,7 +92,7 @@ final class LiveRecorder {
         untrustedReason=reason
     }
     private func tick(reason: String) {
-        guard !scanning,pauseReason() == nil,let monitor=model?.currentExternalMonitor else { return }
+        guard !scanning,pauseReason() == nil,let monitor=model?.singleExternalMonitor else { return }
         let key=monitor.identity.key, token=monitor.runtimeDisplayToken, identity=monitor.identity, gen=generation
         let previousSame=latest.flatMap{ $0.key==key && !$0.frozen ? $0 : nil }
         if let why=LiveRecordTrust.preScanSkipReason(screenLocked:Self.screenLocked(),sinceWake:wokeAt.map{ Date().timeIntervalSince($0) }) {
@@ -129,7 +129,7 @@ final class LiveRecorder {
         // A display change (or the start of an attach) while the scan ran: what it read may already be mid-unplug.
         guard gen==generation else { model.logRestore("live-record: scan discarded (display changed while scanning)"); return }
         if let why=pauseReason() { if why != "busy" { model.logRestore("live-record: scan discarded (\(why))") }; return }
-        guard let m=model.currentExternalMonitor,m.identity.key==key,m.runtimeDisplayToken==token else { return }
+        guard let m=model.singleExternalMonitor,m.identity.key==key,m.runtimeDisplayToken==token else { return }
         let previousSame=latest.flatMap { rec -> LiveLayoutRecord? in
             guard rec.key==key else { return nil }
             if !rec.frozen { return rec }

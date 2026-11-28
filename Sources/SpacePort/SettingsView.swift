@@ -194,6 +194,13 @@ struct DiagnosticsSettings: View {
             VStack(alignment:.leading,spacing:14) {
                 SelfTestSection(model:model)
                 RestoreLogSection(model:model)
+                GroupBox(lk("多块外接屏（测试）")) {
+                    VStack(alignment:.leading,spacing:6) {
+                        Toggle(lk("多块外接屏（测试）"),isOn:Binding(get:{ model.multiMonitorBeta },set:{ model.setMultiMonitorBeta($0) }))
+                        Text(lk("接两块以上外接屏时，可以在菜单的「当前外接屏」或主窗口左侧选一块，再保存或恢复它的布局。接屏时自动恢复和重开回原位还只认一块外接屏。同型号的屏暂时不能分别保存。"))
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                    }.frame(maxWidth:.infinity,alignment:.leading).padding(4)
+                }
                 GroupBox(lk("可保存窗口检查（只读）")) {
                     VStack(alignment:.leading,spacing:8) {
                         HStack {

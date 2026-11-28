@@ -22,7 +22,7 @@ final class ReconnectCoordinator {
     var attachActive: Bool { session.isPending || session.open != nil || attemptInFlight }
     init(model: Model,showMain: @escaping () -> Void) {
         self.model=model; self.showMain=showMain
-        session=AttachSession(initialMonitorKey:model.currentExternalMonitor.map(Self.physicalKey),settleInterval:3)
+        session=AttachSession(initialMonitorKey:model.singleExternalMonitor.map(Self.physicalKey),settleInterval:3)
     }
     /// Layout key + this display's runtime UUID. Two different monitors can share one layout key (shared-external),
     /// so the key alone would make "unplug A, plug B within 3 s" look like a blip on the same monitor.
@@ -47,7 +47,7 @@ final class ReconnectCoordinator {
         }
         let fp=Self.screenFingerprint()
         model.refreshExternalMonitor()
-        let keyNow=model.currentExternalMonitor.map(Self.physicalKey)
+        let keyNow=model.singleExternalMonitor.map(Self.physicalKey)
         if !session.isPending && settleTimer == nil { eventStarted=Date(); model.logSession("display event \(event) (#\(eventCount))") }
         model.logRestore("event \(event) #\(eventCount) fingerprint=\(RestoreLog.hash(fp)) screens=\(NSScreen.screens.count) monitorNow=\(RestoreLog.key(keyNow)) pendingAlready=\(session.isPending) sinceFirst=\(eventStarted.map{ String(format:"%.2fs",Date().timeIntervalSince($0)) } ?? "-") lastSettled=\(RestoreLog.key(session.lastSettledKey)) openSession=\(session.open.map{ "#\($0.id)" } ?? "-")")
         if let t=settleTimer,t.isValid { model.logRestore("cancel: window-settle wait interrupted by a new display event; attach #\(session.open?.id ?? 0) goes back to waiting (not dropped)") }
@@ -76,7 +76,7 @@ final class ReconnectCoordinator {
     private func evaluate() {
         if attemptInFlight { model.logRestore("reconnect: restore in progress, evaluating again in 1s"); schedule(after:1); return }
         model.refreshExternalMonitor()
-        let monitor=model.currentExternalMonitor
+        let monitor=model.singleExternalMonitor
         var decision=session.evaluate(at:Date(),fingerprint:Self.screenFingerprint(),monitorKey:monitor.map(Self.physicalKey))
         if case .closed(_,let line)=decision { model.logRestore(line); model.logSession(line); decision=session.startOpened() }
         switch decision {
@@ -181,7 +181,7 @@ final class ReconnectCoordinator {
         let t=Timer(timeInterval:0.25,repeats:true) { [weak self] timer in
             guard let self else { timer.invalidate(); return }
             self.model.refreshExternalMonitor()
-            guard self.model.currentExternalMonitor.map(Self.physicalKey) == Self.physicalKey(monitor) else { timer.invalidate(); self.settleTimer=nil; self.requeue("monitor changed while waiting for windows (now \(RestoreLog.key(self.model.currentExternalMonitor?.identity.key)))",delay:self.session.settleInterval); return }
+            guard self.model.singleExternalMonitor.map(Self.physicalKey) == Self.physicalKey(monitor) else { timer.invalidate(); self.settleTimer=nil; self.requeue("monitor changed while waiting for windows (now \(RestoreLog.key(self.model.singleExternalMonitor?.identity.key)))",delay:self.session.settleInterval); return }
             let now=sample(); samples+=1
             let moved=now.filter{ last[$0.key] != $0.value }.map(\.key)
             if !moved.isEmpty { self.model.logRestore(String(format:"attach #\(id): +%.2fs windows still moving: ",Date().timeIntervalSince(settleStart))+moved.prefix(8).map{ "\($0)\(RestoreLog.r(now[$0]))" }.joined(separator:" ")) }
@@ -218,7 +218,7 @@ final class ReconnectCoordinator {
             requeue("busy at restore time (\(model.busyText)), retry in 1s",delay:1); return
         }
         model.refreshExternalMonitor()
-        guard model.currentExternalMonitor.map(Self.physicalKey) == Self.physicalKey(monitor) else { requeue("screen changed before restore (now \(RestoreLog.key(model.currentExternalMonitor?.identity.key)))",delay:session.settleInterval); return }
+        guard model.singleExternalMonitor.map(Self.physicalKey) == Self.physicalKey(monitor) else { requeue("screen changed before restore (now \(RestoreLog.key(model.singleExternalMonitor?.identity.key)))",delay:session.settleInterval); return }
         if let until=model.pausedUntil,Date()<until { close(id,"skipped reason=paused-until-\(until)"); return }
         model.logRestore("attach #\(id): step 1 restore (same code as manual, confident windows only)")
         attemptInFlight=true
@@ -230,7 +230,7 @@ final class ReconnectCoordinator {
             model.logRestore("attach #\(id): retrying once for apps that did not respond")
             RunLoop.current.run(until:Date(timeIntervalSinceNow:2))
             model.refreshExternalMonitor()
-            if !model.busy,model.currentExternalMonitor.map(Self.physicalKey) == Self.physicalKey(monitor) {
+            if !model.busy,model.singleExternalMonitor.map(Self.physicalKey) == Self.physicalKey(monitor) {
                 outcome=Self.merge(outcome,model.directRestore(.automatic))
             }
         }
@@ -266,7 +266,7 @@ final class ReconnectCoordinator {
         switch result {
         case .success(let n):
             model.refreshExternalMonitor()
-            if model.currentExternalMonitor.map(Self.physicalKey) == Self.physicalKey(monitor),!model.busy {
+            if model.singleExternalMonitor.map(Self.physicalKey) == Self.physicalKey(monitor),!model.busy {
                 model.logRestore("attach #\(id): step 2 restore after adding \(n) desktop(s)")
                 outcome=Self.merge(step1,model.directRestore(.automatic)); extra=" autoSpaces=added\(n)"
             } else { extra=" autoSpaces=added\(n) step2=skipped(screen changed or busy)" }

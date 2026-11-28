@@ -25,7 +25,7 @@ enum SaveOutcome { case saved(count: Int, replaced: Bool), cancelled, failed(Str
 
 /// Actions shared by the menu bar, global hotkeys, the main window and the reconnect flow.
 extension Model {
-    var currentMonitorName: String? { currentExternalMonitor.map{ monitorPreferences.displayName($0.identity) } }
+    var currentMonitorName: String? { currentExternalMonitor.map{ monitorName($0) } }
     var busy: Bool { restoring || selfTestRunning || checkingCapture || arrangementPreview != nil || resolution.preview != nil || tidy.running || scenes.running }
     func menuState(optionHeld: Bool) -> MenuState {
         var s=MenuState()
@@ -48,11 +48,12 @@ extension Model {
         s.inputMenu=displayControl.inputMenuModel()
         s.keyboardCleaning=keyboardCleaning
         s.leftoverDeleteCount=leftoverSpaces.menuOffer()
+        s.monitorFocus=monitorFocusMenu()
         return s
     }
     /// Why save/restore can't run right now (nil when it can).
     func quickBlocker(needsLayout: Bool) -> String? {
-        if currentExternalMonitor == nil { return externalMonitors.count>1 ? lk("目前只支持一块外接屏") : lk("未连接外接屏") }
+        if currentExternalMonitor == nil { return noMonitorMessage }
         if !trusted { return lk("需要辅助功能权限") }
         if needsLayout && externalRecord == nil && currentExternalMonitor.flatMap({ activeArrival(for:$0.identity,saved:nil) }) == nil { return lk("这块屏幕尚未保存布局") }
         if busy { return lk("正在处理上一个操作") }

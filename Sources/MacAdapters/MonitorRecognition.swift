@@ -14,6 +14,8 @@ public struct ConnectedMonitor {
     public var refAmbiguous=false
     /// Its place among twins (「左边」…), nil without a twin.
     public var twinLabel: TwinLabel?
+    /// Left edge in global coordinates (default pick and menu order with several monitors).
+    public var originX: Double=0
     public init(identity: MonitorIdentity, runtimeDisplayToken: String, portID: String? = nil, portLabel: String? = nil) {
         self.identity=identity; self.runtimeDisplayToken=runtimeDisplayToken; self.portID=portID; self.portLabel=portLabel
         ref=DisplayRef(key:identity.key)
@@ -41,6 +43,7 @@ public enum MonitorRecognition {
             let serial=EDIDParser.effectiveSerial(numericSerial:rawSerial,edid:port?.edid)
             var m=ConnectedMonitor(identity:MonitorIdentity(vendor:vendor,model:model,serial:serial,name:screen.localizedName),
                                    runtimeDisplayToken:string as String,portID:port?.portID,portLabel:port?.label)
+            m.originX=Double(screen.frame.minX)
             if let r=refs.ref(m.runtimeDisplayToken),r.key==m.identity.key { m.ref=r; m.refAmbiguous=refs.isAmbiguous(m.runtimeDisplayToken); m.twinLabel=refs.labels[m.runtimeDisplayToken.uppercased()] }
             return m
         }

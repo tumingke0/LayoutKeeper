@@ -27,7 +27,7 @@ extension Model {
     /// One status line at the bottom of the main window.
     var mainStatus: (icon: String,text: String,tone: Tone,needsPermission: Bool) {
         if !trusted { return ("exclamationmark.triangle.fill",lk("需要辅助功能权限"),.warning,true) }
-        guard currentExternalMonitor != nil else { return ("display",externalMonitors.count>1 ? lk("目前只支持一块外接屏") : lk("未连接外接屏"),.neutral,false) }
+        guard currentExternalMonitor != nil else { return ("display",noMonitorMessage,.neutral,false) }
         if let note=actionNote { return (note.icon,note.text,note.tone,false) }
         if let r=lastRestoreSummary {
             var text=lk("上次恢复 %@ · %@ 个窗口", "\(RelativeTime.clock(r.at))", "\(r.restored)")

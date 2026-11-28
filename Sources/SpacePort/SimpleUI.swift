@@ -7,7 +7,6 @@ import LayoutCore
 import MacAdapters
 
 extension Model {
-    var currentExternalMonitor: ConnectedMonitor? { externalMonitors.count==1 ? externalMonitors[0] : nil }
     func monitorRecordURL(_ monitor: MonitorIdentity) throws -> URL {
         guard let directory=layoutDirectory else { throw LayoutError.unsupported }
         return directory.appendingPathComponent("screens",isDirectory:true).appendingPathComponent("\(monitor.key).json")
@@ -15,7 +14,7 @@ extension Model {
     func refreshExternalMonitor() {
         externalMonitors=MonitorRecognition.externalMonitors(); refreshAuthorization(); externalRecord=nil
         defer { reloadLibrary() }
-        guard let monitor=currentExternalMonitor else {captureInspection=nil;captureInspectionMessage="";captureInspectionMonitorKey=nil;externalMessage=externalMonitors.isEmpty ? lk("接上外接屏后，我会自动识别它。") : lk("当前版本只支持内置屏加一个外接屏，请只连接一个外接屏。");return}
+        guard let monitor=currentExternalMonitor else {captureInspection=nil;captureInspectionMessage="";captureInspectionMonitorKey=nil;externalMessage=externalMonitors.isEmpty ? lk("接上外接屏后，我会自动识别它。") : MultiMonitorBeta.enabled ? lk("同型号的屏这一版还不能分别保存布局。") : lk("当前版本只支持内置屏加一个外接屏，请只连接一个外接屏。");return}
         if captureInspectionMonitorKey != monitor.identity.key {captureInspection=nil;captureInspectionMessage="";captureInspectionMonitorKey=nil}
         do {
             let url=try monitorRecordURL(monitor.identity)
@@ -35,7 +34,7 @@ extension Model {
         do {
             let snapshot=try externalLayoutSnapshot(inspectionBudget:10)
             let current=MonitorRecognition.externalMonitors()
-            guard current.count==1,current[0].identity.key==monitor.identity.key,current[0].runtimeDisplayToken==monitor.runtimeDisplayToken else{throw LayoutError.readbackUnavailable}
+            guard stillConnected(monitor.identity.key,token:monitor.runtimeDisplayToken,current:current) else{throw LayoutError.readbackUnavailable}
             let assessed=try ExternalLayoutCapture.assess(monitor:monitor.identity,displayToken:monitor.runtimeDisplayToken,snapshot:snapshot,report:windows.latestCaptureReport)
             guard let report=assessed.record.captureReport else{throw LayoutError.readbackUnavailable}
             windows.applyCaptureDecisions(assessed.decisions);captureTrace=windows.captureTrace
@@ -74,7 +73,7 @@ extension Model {
             let s=try externalLayoutSnapshot()
             phase = .validateScreen
             let current=MonitorRecognition.externalMonitors()
-            guard current.count==1,current[0].identity.key==monitor.identity.key,current[0].runtimeDisplayToken==monitor.runtimeDisplayToken else { throw LayoutError.readbackUnavailable }
+            guard stillConnected(monitor.identity.key,token:monitor.runtimeDisplayToken,current:current) else { throw LayoutError.readbackUnavailable }
             phase = .capture
             let assessed=try ExternalLayoutCapture.assess(monitor:monitor.identity,displayToken:monitor.runtimeDisplayToken,snapshot:s,report:windows.latestCaptureReport)
             windows.applyCaptureDecisions(assessed.decisions);captureTrace=windows.captureTrace

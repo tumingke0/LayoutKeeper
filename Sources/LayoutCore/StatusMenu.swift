@@ -108,6 +108,8 @@ public struct MenuState {
     public var tidyBlock: String?
     /// 「场景」 submenu; nil hides it.
     public var scenes: SceneMenu?
+    /// 04-b 「当前外接屏」 (multi-monitor beta, two or more external monitors); nil hides it and keeps the old status line.
+    public var monitorFocus: MonitorFocusMenu?
     public init() {}
 }
 
@@ -151,14 +153,17 @@ public enum StatusMenuModel {
         return lk("%@ · %@ 个窗口 · %@", "\(name)", "\(count)", "\(RelativeTime.short(saved,now:s.now))")
     }
     static func blocker(_ s: MenuState,needsLayout: Bool) -> String? {
-        if s.monitorName == nil { return lk("未连接外接屏") }
+        if s.monitorName == nil { return s.monitorFocus == nil ? lk("未连接外接屏") : lk("同型号的屏这一版还不能分别保存布局") }
         if !s.trusted { return lk("需要辅助功能权限") }
         if needsLayout && s.savedAt == nil { return lk("尚未保存布局") }
         if s.busy { return lk("正在处理上一个操作") }
         return nil
     }
     public static func build(_ s: MenuState) -> [MenuItemModel] {
-        var items=[MenuItemModel(kind:.status,id:"status",title:statusLine(s),symbol:s.monitorName == nil ? "display.trianglebadge.exclamationmark" : "display",enabled:false)]
+        var status=statusLine(s)
+        if let f=s.monitorFocus { status=lk("已连接 %@ 块外接屏", "\(f.entries.count)")+(s.monitorName == nil ? "" : " · "+status) }
+        var items=[MenuItemModel(kind:.status,id:"status",title:status,symbol:s.monitorName == nil ? "display.trianglebadge.exclamationmark" : "display",enabled:false)]
+        if let f=s.monitorFocus { items.append(f.item()) }
         if let notice=s.pendingNotice {
             items.append(MenuItemModel(kind:.action,id:"notice",title:notice,symbol:"bell.badge",reason:NoticeRouting.menuSubtitle(s.pendingNoticeDetail)))
         }

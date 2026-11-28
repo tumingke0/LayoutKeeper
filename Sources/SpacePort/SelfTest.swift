@@ -97,7 +97,7 @@ final class SelfTestRun {
     private func captureThenConfirm() {
         step(lk("A 采集（与保存同一流程，只在内存中，不覆盖已保存布局）")) { s in
             guard model.trusted else { s.status = .skip; s.detail=lk("辅助功能权限未生效：%@", "\(model.accessState.guidance)"); return }
-            guard let connected=model.currentExternalMonitor else { s.status = .skip; s.detail=lk("需要恰好一台已识别的外接屏"); return }
+            guard let connected=model.singleExternalMonitor else { s.status = .skip; s.detail=lk("需要恰好一台已识别的外接屏"); return }
             monitor=connected.identity; displayToken=connected.runtimeDisplayToken
             report.externalDisplayToken=displayToken; report.externalMonitorName=connected.identity.name
             let started=now

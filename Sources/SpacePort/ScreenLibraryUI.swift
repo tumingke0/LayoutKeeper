@@ -21,12 +21,20 @@ extension Model {
         if let connected,!list.contains(where:{ $0.key==connected.key }) {
             list.insert(SavedScreen(key:connected.key,monitor:connected,name:monitorPreferences.displayName(connected),savedAt:.distantPast,windowCount:0,desktopCount:0,connected:true),at:0)
         }
+        if multiMonitorActive {
+            // 04-b: every other connected monitor that can get its own layout is listed too; choosing it makes it current.
+            for m in externalMonitors where m.identity.key != connected?.key && m.ref.twin == nil && !m.refAmbiguous {
+                if let i=list.firstIndex(where:{ $0.key==m.identity.key }) { list[i].connected=true }
+                else { list.insert(SavedScreen(key:m.identity.key,monitor:m.identity,name:monitorPreferences.displayName(m.identity),savedAt:.distantPast,windowCount:0,desktopCount:0,connected:true),at:min(1,list.count)) }
+            }
+        }
         savedScreens=list
         if selectedScreenKey == nil || !list.contains(where:{ $0.key==selectedScreenKey }) { selectedScreenKey=connected?.key ?? list.first?.key; previewVersion=nil; previewRecord=nil }
         loadSelected()
     }
     func selectScreen(_ key: String) {
         guard key != selectedScreenKey else { return }
+        if canFocus(key),!busy { focus(key); return }
         selectedScreenKey=key; previewVersion=nil; previewRecord=nil; actionNote=nil
         loadSelected()
     }
