@@ -145,11 +145,118 @@ final class RelaunchRestore: ObservableObject {
         refreshCount()
     }
 
-    // MARK: Watch launches (put windows back): next step
+    // MARK: Watch launches (put windows back)
 
-    func isPending(_ pid: pid_t) -> Bool { false }
-    private func startWatching() {}
-    private func stopWatching() {}
+    static let pollInterval: TimeInterval=0.5
+    static let pollLimit: TimeInterval=15
+    /// One reopened app being put back. Handled once per process: later windows and later changes are the user's.
+    private struct Job {
+        var app: NSRunningApplication; var bundle: String; var set: String; var memos: [WindowMemo]
+        var started=Date(); var firstSeen=[String:Rect](); var lastTokens=[String]()
+        var lastFrames=[String:Rect](); var stableRounds=0
+    }
+    private var jobs=[pid_t:Job]()
+    private var handled=Set<pid_t>()
+    private var storm=LaunchStorm()
+    private var launchObserver: NSObjectProtocol?
+    /// Own reader that may write. Used only on `queue`, only for windows of the app being put back.
+    private let mover: AXWindows={ let w=AXWindows(spaces:ReadOnlySpaces()); w.remoteSearchTotal=1; w.remoteSearchPerApp=0.5; w.writesApproved=true; return w }()
+    private lazy var placer=WindowPlacer(windows:mover)
+
+    func isPending(_ pid: pid_t) -> Bool { jobs[pid] != nil }
+    private func startWatching() {
+        guard launchObserver == nil else { return }
+        launchObserver=NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.didLaunchApplicationNotification,object:nil,queue:.main) { [weak self] n in
+            guard let app=n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+            self?.launched(app)
+        }
+    }
+    private func stopWatching() {
+        if let o=launchObserver { NSWorkspace.shared.notificationCenter.removeObserver(o) }
+        launchObserver=nil; jobs=[:]
+    }
+
+    private func launched(_ app: NSRunningApplication) {
+        let now=Date()
+        let inStorm=storm.note(at:now)
+        guard app.activationPolicy == .regular,app.processIdentifier != getpid(),let bundle=app.bundleIdentifier else { return }
+        let pid=app.processIdentifier
+        handled=handled.filter{ NSRunningApplication(processIdentifier:$0) != nil }
+        guard !handled.contains(pid),jobs[pid] == nil else { return }
+        handled.insert(pid)
+        let skip: String?
+        if inStorm { skip="many apps opening at once" }
+        else if LaunchStorm.justBooted(uptime:ProcessInfo.processInfo.systemUptime) { skip="Mac just started" }
+        else { skip=pauseReason() }
+        let displays=Self.displays()
+        guard let set=Self.screenSet(displays),let memos=file(set).apps[bundle]?.windows,!memos.isEmpty else { return }
+        if let skip { model?.logRestore("relaunch: \(bundle) not put back (\(skip))"); return }
+        jobs[pid]=Job(app:app,bundle:bundle,set:set,memos:memos)
+        model?.logRestore("relaunch: \(bundle) reopened, \(memos.count) remembered window(s)")
+        DispatchQueue.main.asyncAfter(deadline:.now()+Self.pollInterval) { [weak self] in self?.poll(pid) }
+    }
+
+    private func give(up pid: pid_t,_ why: String) {
+        guard let job=jobs.removeValue(forKey:pid) else { return }
+        model?.logRestore("relaunch: \(job.bundle) not put back (\(why))")
+    }
+
+    /// Reads the app's windows every 0.5 s until two readings agree (same windows, same frames), then puts back the
+    /// ones it can pair. Gives up after 15 s, or as soon as anything else starts moving windows.
+    private func poll(_ pid: pid_t) {
+        guard let job=jobs[pid] else { return }
+        if job.app.isTerminated { give(up:pid,"app quit"); return }
+        if let why=pauseReason() { give(up:pid,why); return }
+        if Self.screenSet(Self.displays()) != job.set { give(up:pid,"screens changed"); return }
+        let bundle=job.bundle
+        queue.async { [weak self] in
+            guard let self else { return }
+            let windows=(try? self.mover.scan(onlyPID:pid,inspectionBudget:1))?.windows.filter{ $0.selector.bundleID==bundle && $0.ordinary && !$0.minimized && !$0.fullScreen } ?? []
+            DispatchQueue.main.async { self.read(pid,windows) }
+        }
+    }
+    private func read(_ pid: pid_t,_ windows: [ObservedWindow]) {
+        guard var job=jobs[pid] else { return }
+        let timedOut=Date().timeIntervalSince(job.started)>=Self.pollLimit
+        for w in windows where job.firstSeen[w.token] == nil { job.firstSeen[w.token]=w.frame }
+        let tokens=windows.map(\.token).sorted()
+        let frames=Dictionary(windows.map{ ($0.token,$0.frame) },uniquingKeysWith:{ a,_ in a })
+        let same = !windows.isEmpty && tokens == job.lastTokens && frames.allSatisfy{ t,f in job.lastFrames[t].map{ $0.near(f,tolerance:1) } ?? false }
+        job.stableRounds=same ? job.stableRounds+1 : 0
+        job.lastTokens=tokens; job.lastFrames=frames
+        jobs[pid]=job
+        let mouseDown=NSEvent.pressedMouseButtons != 0
+        guard (job.stableRounds>=1 && !mouseDown) || timedOut else {
+            DispatchQueue.main.asyncAfter(deadline:.now()+Self.pollInterval) { [weak self] in self?.poll(pid) }
+            return
+        }
+        if windows.isEmpty { give(up:pid,"no window appeared"); return }
+        if mouseDown { give(up:pid,"mouse button held"); return }
+        if let why=pauseReason() { give(up:pid,why); return }
+        let displays=Self.displays()
+        guard Self.screenSet(displays) == job.set else { give(up:pid,"screens changed"); return }
+        let plan=RelaunchPlan.plan(memos:job.memos,windows:windows,displays:displays,firstSeen:job.firstSeen)
+        for s in plan.skips { model?.logRestore("relaunch: \(job.bundle) window left alone (\(s.reason))") }
+        guard !plan.moves.isEmpty else { jobs[pid]=nil; return }
+        let moves=plan.moves
+        queue.async { [weak self] in
+            guard let self else { return }
+            var results=[PlacementCheck.Verdict]()
+            for m in moves { results.append(self.placer.place(m.window,to:m.target)) }
+            DispatchQueue.main.async {
+                guard let job=self.jobs.removeValue(forKey:pid) else { return }
+                for r in results { self.model?.logRestore("relaunch: \(job.bundle) window \(Self.describe(r))") }
+            }
+        }
+    }
+    static func describe(_ v: PlacementCheck.Verdict) -> String {
+        switch v {
+        case .alreadyThere: return "already in place"
+        case .placed: return "put back"
+        case .userMoved: return "left alone (moved by user)"
+        case .failed(let why): return "not put back (\(why))"
+        }
+    }
 }
 
 /// Settings → 通用 → 应用重开.
@@ -158,7 +265,7 @@ struct RelaunchSettingsSection: View {
     var body: some View {
         Section(lk("应用重开")) {
             Toggle(lk("应用重新打开后，窗口回到原来的位置"),isOn:$controller.enabled)
-            Text(lk("这一版只记录窗口位置，还不会移动窗口。记录只存在这台 Mac 上。"))
+            Text(lk("退出应用再打开时，把窗口放回原来的位置。已经在原位、或你刚拖过的窗口不会动。接屏恢复、切换分辨率、开机时不处理。记录只存在这台 Mac 上。"))
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             HStack {
                 Text(lk("已记住 %@ 个应用的窗口位置","\(controller.rememberedApps)")).font(.caption).foregroundStyle(.secondary)
