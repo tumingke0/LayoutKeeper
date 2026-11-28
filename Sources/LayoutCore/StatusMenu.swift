@@ -100,6 +100,8 @@ public struct MenuState {
     public var keyboardCleaning=false
     /// 0.6.18: empty desktops another monitor left on the built-in display, ready to delete (nil hides the item).
     public var leftoverDeleteCount: Int?
+    /// 0.6.19: 「分辨率」 (external monitors only); nil hides it.
+    public var resolution: ResolutionMenu?
     public init() {}
 }
 
@@ -178,6 +180,7 @@ public enum StatusMenuModel {
             items.append(MenuItemModel(kind:.submenu,id:"layouts",title:lk("切换版式"),symbol:"square.stack.3d.up",children:children))
         }
         if let a=s.arrangement { items.append(arrangementMenu(a)) }
+        if let r=s.resolution { items.append(r.menuItem) }
         if let input=s.inputMenu?.menuItem { items.append(input) }
         items.append(.separator("sep1"))
         var modes=AutoRestoreMode.allCases.map { mode in

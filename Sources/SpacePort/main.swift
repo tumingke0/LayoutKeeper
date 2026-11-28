@@ -167,6 +167,8 @@ final class Model: ObservableObject {
     var arrangementTimer: Timer?
     /// Screen events from LayoutKeeper's own arrangement change are not plug-ins (see ReconnectCoordinator.note).
     var arrangementGuard=SelfArrangementGuard()
+    /// 0.6.19 「分辨率」: save and switch back by hand (owns its preview, guard and confirmation).
+    lazy var resolution=ResolutionController(model:self)
     var showArrangementConfirm: ((ArrangementPreview) -> Void)?
     var hideArrangementConfirm: (() -> Void)?
     /// An attach (plug-in / wake) restore is pending or running.
@@ -305,8 +307,10 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowD
         window.isReleasedWhenClosed=false; window.contentView=hosting; window.center(); window.delegate=self
         // Opening the window from the menu bar or the reconnect prompt must not switch the user's Space.
         window.collectionBehavior=[.moveToActiveSpace]
+        model.resolution.scheduleProbe(reason:"launch",after:3)
         NotificationCenter.default.addObserver(forName:NSApplication.didChangeScreenParametersNotification,object:nil,queue:.main) { [weak self] _ in
             self?.model.arrangementScreensChanged()
+            self?.model.resolution.screensChanged()
             self?.model.applyPortArrangementIfNeeded()
             self?.model.refreshKeepAwake(reason:"screens-changed")
             self?.model.liveRecorder.screensChanged(); self?.spaceWatcher.screensChanged(); self?.model.refresh(); self?.reconnect?.note(.screens); self?.scheduleLiveCheck(after:1.5); self?.scheduleFirstLayoutReminder()
@@ -329,6 +333,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowD
             NSWorkspace.shared.notificationCenter.addObserver(forName:sleepName,object:nil,queue:.main) { [weak self] notif in
                 // An unconfirmed arrangement switch never survives sleep.
                 self?.model.revertArrangement(reason:"sleep")
+                self?.model.resolution.revert(reason:"sleep")
                 self?.model.liveRecorder.screensChanged()
                 if notif.name == NSWorkspace.screensDidSleepNotification,let m=self?.model,m.keepAwakeMode != .off {
                     let plan=KeepAwakePolicy.plan(mode:m.keepAwakeMode,clamshell:SystemSleepGuard.clamshellState(),externalDisplays:MacEnvironment.displays().filter{ $0.role == .external }.count)
@@ -475,6 +480,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowD
             if debounce(quick),let edge=ArrangementEdge(rawValue:String(quick.dropFirst(StatusMenuModel.quickArrangementPrefix.count))) {
                 model.applyQuickArrangement(edge:edge,source:"menu")
             }
+        case let res where res.hasPrefix(ResolutionMenu.prefix): if debounce(res) { model.resolution.menuAction(res) }
         case let preset where preset.hasPrefix(StatusMenuModel.arrangementPrefix):
             if debounce(preset) { model.applyArrangement(String(preset.dropFirst(StatusMenuModel.arrangementPrefix.count)),source:"menu") }
         case let layout where layout.hasPrefix("layout."): if let i=Int(layout.dropFirst(7)),debounce("layout") { model.applyConnectedLayout(at:i) }

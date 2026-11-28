@@ -27,7 +27,7 @@ extension Model {
     }
     /// Why no switch can start right now (nil = it can).
     func arrangementBusyReason() -> String? {
-        if arrangementPreview != nil { return lk("正在确认上一次切换") }
+        if arrangementPreview != nil || resolution.preview != nil { return lk("正在确认上一次切换") }
         if busy { return lk("正在处理上一个操作") }
         if attachInProgress() { return lk("正在恢复窗口，稍后再试") }
         return nil
@@ -282,7 +282,11 @@ extension Model {
         hideArrangementConfirm?()
     }
     /// LayoutKeeper's own arrangement change (same displays, inside the guard): not a plug-in, wake or unplug.
-    func ownArrangementChange() -> Bool { arrangementGuard.covers(Self.currentDisplayIDs(),at:Date()) }
+    /// 0.6.19: a resolution switch (SelfModeGuard) counts too, so it is never taken for a plug-in.
+    func ownArrangementChange() -> Bool {
+        let ids=Self.currentDisplayIDs(), now=Date()
+        return arrangementGuard.covers(ids,at:now) || resolution.modeGuard.covers(ids,at:now)
+    }
     /// A screen event during the confirmation that is not our own: a display came or went. Never commit then.
     func arrangementScreensChanged() {
         guard let p=arrangementPreview,!ownArrangementChange(),Self.currentDisplayIDs() != p.displays else { return }
@@ -295,12 +299,19 @@ extension Model {
 final class ArrangementConfirmPanel {
     private var panel: NSPanel?
     func show(_ preview: ArrangementPreview,keep: @escaping () -> Void,revert: @escaping () -> Void) {
+        present(ArrangementConfirmView(name:preview.name,detail:preview.detail,deadline:preview.deadline,total:Model.arrangementConfirmSeconds,keep:keep,revert:revert))
+    }
+    /// 0.6.19: the same countdown for a resolution switch, with its own title and text.
+    func show(title: String,message: String,deadline: Date,total: TimeInterval,keep: @escaping () -> Void,revert: @escaping () -> Void) {
+        present(ArrangementConfirmView(name:"",detail:"",deadline:deadline,total:total,keep:keep,revert:revert,title:title,message:message))
+    }
+    private func present(_ view: ArrangementConfirmView) {
         close()
         let p=KeyablePanel(contentRect:NSRect(x:0,y:0,width:380,height:150),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         p.isFloatingPanel=true; p.level = .statusBar; p.hidesOnDeactivate=false; p.isReleasedWhenClosed=false
         p.backgroundColor = .clear; p.isOpaque=false; p.hasShadow=true
         p.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.stationary]
-        let hosting=NSHostingView(rootView:ArrangementConfirmView(name:preview.name,detail:preview.detail,deadline:preview.deadline,total:Model.arrangementConfirmSeconds,keep:keep,revert:revert))
+        let hosting=NSHostingView(rootView:view)
         p.contentView=hosting; p.setContentSize(hosting.fittingSize)
         if let screen=NSScreen.screens.first {
             let v=screen.visibleFrame
@@ -320,12 +331,15 @@ struct ArrangementConfirmView: View {
     let total: TimeInterval
     let keep: () -> Void
     let revert: () -> Void
+    /// nil: the arrangement wording.
+    var title: String? = nil
+    var message: String? = nil
     var body: some View {
         TimelineView(.periodic(from:.now,by:0.25)) { context in
             let left=max(0,deadline.timeIntervalSince(context.date))
             VStack(alignment:.leading,spacing:8) {
-                Text(lk("保留这个排列？")).font(.headline)
-                Text(lk("已切换到「%@」：%@", "\(name)", "\(detail)")).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                Text(title ?? lk("保留这个排列？")).font(.headline)
+                Text(message ?? lk("已切换到「%@」：%@", "\(name)", "\(detail)")).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 ProgressView(value:left,total:total).progressViewStyle(.linear)
                 HStack {
                     Text(lk("%@ 秒后自动还原", "\(Int(left.rounded(.up)))")).font(.caption).foregroundStyle(.secondary).monospacedDigit()
