@@ -85,6 +85,7 @@ struct GeneralSettings: View {
                     }
                 }
             }
+            RelaunchSettingsSection(controller:model.relaunch)
             Section(lk("防休眠")) {
                 Picker(lk("模式"),selection:$model.keepAwakeMode) { ForEach(KeepAwakeMode.allCases,id:\.self) { Text($0.title).tag($0) } }
                 Text(model.keepAwakeMode.subtitle)

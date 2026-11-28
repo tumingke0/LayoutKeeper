@@ -169,6 +169,8 @@ final class Model: ObservableObject {
     var arrangementGuard=SelfArrangementGuard()
     /// 0.6.19 「分辨率」: save and switch back by hand (owns its preview, guard and confirmation).
     lazy var resolution=ResolutionController(model:self)
+    /// 「应用重开后窗口回原位」 (off by default).
+    lazy var relaunch=RelaunchRestore(model:self)
     var showArrangementConfirm: ((ArrangementPreview) -> Void)?
     var hideArrangementConfirm: (() -> Void)?
     /// An attach (plug-in / wake) restore is pending or running.
@@ -358,6 +360,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowD
         model.liveRecorder.attachActive={ [weak self] in self?.reconnect?.attachActive ?? false }
         model.attachInProgress={ [weak self] in self?.reconnect?.attachActive ?? false }
         model.liveRecorder.start(model:model)
+        model.relaunch.launch()
         displayCoordinator.start(trusted:{ AXIsProcessTrusted() })
         let timer=Timer(timeInterval:2,repeats:true) { [weak self] _ in
             self?.model.refreshAuthorization()
@@ -634,6 +637,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowD
     func applicationWillTerminate(_ notification: Notification) {
         // The tap goes away with the process anyway; this also puts Caps Lock back.
         keyboardCleaner.finish(.quit)
+        model.relaunch.flush()
         // macOS undoes an app-only preview itself when we exit; revert explicitly too, so the log says so.
         model.revertArrangement(reason:"quit")
         model.sleepGuard.releaseAll()

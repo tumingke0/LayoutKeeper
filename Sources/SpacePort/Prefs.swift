@@ -11,6 +11,7 @@ enum Prefs {
     static let arrangementPresetsKey="displayArrangementPresets"
     static let portArrangementRulesKey="displayPortArrangementRules"
     static let resolutionProfileKey="displayResolutionProfile"
+    static let relaunchRestoreKey="relaunchRestoreEnabled"
     static let keyboardCleanKey=KeyboardCleanSettings.preferenceKey
     /// nil while rendering snapshots: sample data must never read or write the user's real preferences.
     static var store: UserDefaults? { RenderMode.snapshot ? nil : UserDefaults.standard }

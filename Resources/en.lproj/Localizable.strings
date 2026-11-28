@@ -1085,3 +1085,8 @@
 "接上时" = "On connect";
 "还没有保存分辨率。先在菜单栏「分辨率」里保存。" = "No resolution saved yet. Save one from the “Resolution” menu.";
 "现在：%@ · 已保存：%@" = "Now: %@ · Saved: %@";
+"应用重开" = "App Reopen";
+"应用重新打开后，窗口回到原来的位置" = "When an app reopens, put its windows back";
+"这一版只记录窗口位置，还不会移动窗口。记录只存在这台 Mac 上。" = "This version only records window positions. It does not move windows yet. Records stay on this Mac.";
+"已记住 %@ 个应用的窗口位置" = "Remembered windows for %@ apps";
+"清除记录" = "Clear Memory";
