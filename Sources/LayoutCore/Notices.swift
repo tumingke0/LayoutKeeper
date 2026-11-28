@@ -5,7 +5,7 @@ import Foundation
 /// A button on a user-facing notice. Shown as a macOS notification action; the identifier is stable so a category
 /// (the fixed set of buttons macOS knows about) can be registered before the notification is posted.
 public enum NoticeAction: String, CaseIterable, Sendable {
-    case view, retry, restoreNow, undo, openMissionControl, openSettings, saveNow, removeLeftoverSpaces
+    case view, retry, restoreNow, undo, openMissionControl, openSettings, saveNow, removeLeftoverSpaces, switchResolution
     public var title: String {
         switch self {
         case .view: return lk("查看")
@@ -16,6 +16,7 @@ public enum NoticeAction: String, CaseIterable, Sendable {
         case .openSettings: return lk("打开设置")
         case .saveNow: return lk("现在保存")
         case .removeLeftoverSpaces: return lk("删除")
+        case .switchResolution: return lk("切换")
         }
     }
     static let prefix="lk.action."
@@ -53,7 +54,7 @@ public enum NoticeRouting {
     /// A set not listed here is registered on first use.
     public static let knownActionSets: [[NoticeAction]]=[
         [], [.view], [.retry,.view], [.restoreNow,.view], [.undo,.view], [.retry,.undo,.view],
-        [.restoreNow], [.undo], [.openMissionControl], [.openSettings], [.saveNow], [.removeLeftoverSpaces],
+        [.restoreNow], [.undo], [.openMissionControl], [.openSettings], [.saveNow], [.removeLeftoverSpaces], [.switchResolution],
         // 0.6.18: restore result joined with the leftover-desktops prompt.
         [.removeLeftoverSpaces,.view], [.removeLeftoverSpaces,.undo,.view], [.removeLeftoverSpaces,.restoreNow,.view],
         [.retry,.view,.removeLeftoverSpaces], [.retry,.undo,.view,.removeLeftoverSpaces]

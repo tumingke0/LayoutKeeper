@@ -161,4 +161,93 @@ final class DisplayModesTests: XCTestCase {
         XCTAssertNotEqual(ResolutionProbe.signature([e]),ResolutionProbe.signature([other]))
         XCTAssertEqual(ResolutionProbe.signature([e]),ResolutionProbe.signature([e]))
     }
+
+    // MARK: 0.6.20 policy and connect decision
+
+    func testPolicyDefaultsToOffAndTitles() {
+        XCTAssertEqual(ResolutionPolicy.defaultPolicy,.off)
+        XCTAssertEqual(ResolutionProfile().policy(for:"k"),.off)
+        XCTAssertEqual(ResolutionPolicy.allCases.map(\.title),["不处理","先问我","自动"])
+        var p=ResolutionProfile()
+        p.setPolicy(.auto,for:"k"); XCTAssertEqual(p.policy(for:"k"),.auto)
+        p.setPolicy(.off,for:"k"); XCTAssertTrue(p.policy.isEmpty)       // the default is not stored
+    }
+    func testProfileFromTheFirstReleaseStillDecodes() throws {
+        let old=#"{"schemaVersion":1,"entries":{"monitor-1-2-3":{"spec":{"pointWidth":2560,"pointHeight":1440,"pixelWidth":5120,"pixelHeight":2880,"refreshRate":60},"name":"M","savedAt":0}}}"#
+        let p=try JSONDecoder().decode(ResolutionProfile.self,from:Data(old.utf8))
+        XCTAssertEqual(p.entries.count,1)
+        XCTAssertTrue(p.policy.isEmpty)
+        XCTAssertEqual(p.policy(for:"monitor-1-2-3"),.off)               // nothing switches by itself after the update
+        var q=p; q.setPolicy(.ask,for:"monitor-1-2-3")
+        XCTAssertEqual(try JSONDecoder().decode(ResolutionProfile.self,from:JSONEncoder().encode(q)),q)
+    }
+    func testDowngradeAfterRevertOnlyTouchesAuto() {
+        var p=ResolutionProfile(policy:["a":.auto,"b":.ask,"c":.off])
+        XCTAssertTrue(p.downgradeAfterRevert(key:"a")); XCTAssertEqual(p.policy(for:"a"),.ask)
+        XCTAssertFalse(p.downgradeAfterRevert(key:"a"))
+        XCTAssertFalse(p.downgradeAfterRevert(key:"b")); XCTAssertEqual(p.policy(for:"b"),.ask)
+        XCTAssertFalse(p.downgradeAfterRevert(key:"c")); XCTAssertEqual(p.policy(for:"c"),.off)
+    }
+    func decide(_ policy: ResolutionPolicy,saved: ResolutionSpec? = nil,current: ResolutionSpec? = nil,blocked: ResolutionIssue? = nil,conflicts: [String] = []) -> ResolutionConnect.Decision {
+        ResolutionConnect.decide(policy:policy,saved:saved ?? spec(2560,1440,px:5120,pxH:2880),current:current ?? spec(3840,2160),modes:modes,blocked:blocked,conflicts:conflicts)
+    }
+    func testConnectOffDoesNothing() {
+        XCTAssertEqual(decide(.off),.skip(.policyOff))
+    }
+    func testConnectAutoAndAsk() {
+        XCTAssertEqual(decide(.auto),.auto(modes[1]))
+        XCTAssertEqual(decide(.ask),.ask(modes[1]))
+    }
+    func testConnectSkipsWhenNothingToChange() {
+        let saved=spec(2560,1440,px:5120,pxH:2880)
+        XCTAssertEqual(decide(.auto,saved:saved,current:saved),.skip(.alreadyThere))
+        XCTAssertEqual(decide(.ask,saved:saved,current:spec(2560,1440,px:5120,pxH:2880,hz:59)),.skip(.alreadyThere))
+        XCTAssertEqual(ResolutionConnect.decide(policy:.auto,saved:nil,current:saved,modes:modes,blocked:nil,conflicts:[]),.skip(.noSaved))
+    }
+    func testConnectNeverSwitchesToAnotherResolution() {
+        XCTAssertEqual(decide(.auto,saved:spec(3008,1692,px:6016,pxH:3384)),.skip(.notOffered))
+        XCTAssertEqual(decide(.ask,saved:spec(3008,1692,px:6016,pxH:3384)),.skip(.notOffered))
+        XCTAssertEqual(ResolutionConnect.decide(policy:.auto,saved:spec(2560,1440),current:spec(1920,1080),modes:[],blocked:nil,conflicts:[]),.skip(.notOffered))
+    }
+    func testConnectBlockedWins() {
+        XCTAssertEqual(decide(.auto,blocked:.mirrored),.skip(.blocked(.mirrored)))
+        XCTAssertEqual(decide(.ask,blocked:.ambiguous),.skip(.blocked(.ambiguous)))
+        XCTAssertEqual(decide(.off,blocked:.mirrored),.skip(.policyOff))
+    }
+    func testConnectAutoSkipsWhileADisplayUtilityRuns() {
+        XCTAssertEqual(decide(.auto,conflicts:["BetterDisplay"]),.skip(.thirdParty(["BetterDisplay"])))
+        XCTAssertEqual(decide(.auto,conflicts:["Lunar","MonitorControl"]).self,.skip(.thirdParty(["Lunar","MonitorControl"])))
+        // Asking changes nothing by itself, so it still asks.
+        XCTAssertEqual(decide(.ask,conflicts:["BetterDisplay"]),.ask(modes[1]))
+        // Nothing to switch: no hint either.
+        let saved=spec(2560,1440,px:5120,pxH:2880)
+        XCTAssertEqual(decide(.auto,saved:saved,current:saved,conflicts:["BetterDisplay"]),.skip(.alreadyThere))
+    }
+    func testSkipCodesAreStable() {
+        XCTAssertEqual(ResolutionConnect.Skip.thirdParty(["A","B"]).code,"third-party-A+B")
+        XCTAssertEqual(ResolutionConnect.Skip.blocked(.mirrored).code,"blocked-mirrored")
+        XCTAssertEqual(ResolutionConnect.Skip.notOffered.code,"mode-not-offered")
+    }
+    func testSwitchResolutionNoticeButton() {
+        XCTAssertEqual(NoticeAction.switchResolution.title,"切换")
+        XCTAssertEqual(NoticeAction(identifier:NoticeAction.switchResolution.identifier),.switchResolution)
+        XCTAssertTrue(NoticeRouting.knownActionSets.contains([.switchResolution]))
+        XCTAssertFalse(NoticeAction.switchResolution.opensApp)
+    }
+
+    // MARK: settle after a resolution change
+
+    /// The reconnect flow compares a fingerprint made of every screen's frame in points. A new resolution changes
+    /// the sizes, so the 3 s wait starts over and windows are restored only after the screen has stopped changing.
+    func testAttachSessionWaitsAgainWhenTheScreenSizeChanges() {
+        var s=AttachSession(initialMonitorKey:nil,settleInterval:3)
+        let t=Date(timeIntervalSince1970:1000)
+        let before="1:0,0,1512,982|2:0,-2160,3840,2160", after="1:0,0,1512,982|2:0,-1440,2560,1440"
+        s.note(wake:false,at:t,fingerprint:before,monitorKeyNow:"mon@2")
+        guard case .wait(let until)=s.evaluate(at:t+3.2,fingerprint:after,monitorKey:"mon@2") else { return XCTFail("a changed size must restart the wait") }
+        XCTAssertEqual(until.timeIntervalSince(t),6.2,accuracy:0.01)
+        if case .start=s.evaluate(at:t+4,fingerprint:after,monitorKey:"mon@2") { XCTFail("started before the screen settled") }
+        guard case .start(_,let key,_)=s.evaluate(at:t+6.3,fingerprint:after,monitorKey:"mon@2") else { return XCTFail("should start once the new size is stable") }
+        XCTAssertEqual(key,"mon@2")
+    }
 }

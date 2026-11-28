@@ -90,6 +90,8 @@ final class ReconnectCoordinator {
             guard let monitor,Self.physicalKey(monitor)==key else { requeue("monitor not readable at start",delay:1); return }
             // 0.6.11: nothing readable (locked, asleep): no restore session yet, try again later.
             if LiveRecorder.screenLocked() { if unreadable(id,"screen locked or displays asleep") { return } }
+            // 0.6.20: a saved resolution is switched to before the windows are restored (any failure: restore goes on).
+            if let wait=model.resolution.beforeRestore() { requeue("resolution switch in progress",delay:wait); return }
             model.activateArrival(for:monitor,session:id)
             trigger(monitor,id:id)
         }

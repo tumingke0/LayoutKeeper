@@ -99,12 +99,75 @@ public struct SavedResolution: Codable, Equatable, Sendable {
     public init(spec: ResolutionSpec,name: String,savedAt: Date) { self.spec=spec; self.name=name; self.savedAt=savedAt }
 }
 
+/// What to do with a monitor's saved resolution when it is connected (0.6.20). Default: nothing.
+public enum ResolutionPolicy: String, Codable, CaseIterable, Sendable {
+    case off, ask, auto
+    public static let defaultPolicy=ResolutionPolicy.off
+    public var title: String {
+        switch self { case .off: return lk("不处理"); case .ask: return lk("先问我"); case .auto: return lk("自动") }
+    }
+}
+
 /// Saved resolutions keyed by the monitor key (`LiveDisplay.key`, the same "monitor-vendor-model-serial" as layouts).
 public struct ResolutionProfile: Codable, Equatable, Sendable {
     public static let currentSchema=1
     public var schemaVersion: Int
     public var entries: [String:SavedResolution]
-    public init(entries: [String:SavedResolution] = [:]) { self.schemaVersion=Self.currentSchema; self.entries=entries }
+    /// Per monitor key; a key without an entry is `ResolutionPolicy.defaultPolicy`. Added in 0.6.20 (older files have none).
+    public var policy: [String:ResolutionPolicy]
+    public init(entries: [String:SavedResolution] = [:],policy: [String:ResolutionPolicy] = [:]) {
+        self.schemaVersion=Self.currentSchema; self.entries=entries; self.policy=policy
+    }
+    public init(from decoder: Decoder) throws {
+        let c=try decoder.container(keyedBy:CodingKeys.self)
+        schemaVersion=try c.decodeIfPresent(Int.self,forKey:.schemaVersion) ?? Self.currentSchema
+        entries=try c.decodeIfPresent([String:SavedResolution].self,forKey:.entries) ?? [:]
+        policy=try c.decodeIfPresent([String:ResolutionPolicy].self,forKey:.policy) ?? [:]
+    }
+    public func policy(for key: String) -> ResolutionPolicy { policy[key] ?? .defaultPolicy }
+    public mutating func setPolicy(_ p: ResolutionPolicy,for key: String) {
+        if p == .defaultPolicy { policy[key]=nil } else { policy[key]=p }
+    }
+    /// Another app changed the resolution back after an automatic switch: never retry; ask next time instead.
+    /// Returns true when the policy was changed.
+    @discardableResult public mutating func downgradeAfterRevert(key: String) -> Bool {
+        guard policy(for:key) == .auto else { return false }
+        policy[key] = .ask; return true
+    }
+}
+
+/// What happens to one monitor's saved resolution when it is connected, before the windows are restored.
+public enum ResolutionConnect {
+    public enum Skip: Equatable {
+        case policyOff, noSaved, alreadyThere, notOffered
+        case blocked(ResolutionIssue)
+        /// BetterDisplay, MonitorControl or Lunar is running: automatic switching is skipped (they may change it back).
+        case thirdParty([String])
+        public var code: String {
+            switch self {
+            case .policyOff: return "policy-off"; case .noSaved: return "no-saved"; case .alreadyThere: return "already-there"
+            case .notOffered: return "mode-not-offered"; case .blocked(let i): return "blocked-\(i.code)"
+            case .thirdParty(let n): return "third-party-\(n.joined(separator:"+"))"
+            }
+        }
+    }
+    public enum Decision: Equatable {
+        case skip(Skip)
+        /// Switch now (app-only preview, check, then permanent).
+        case auto(LiveMode)
+        /// Offer it in a notification; windows are restored meanwhile.
+        case ask(LiveMode)
+    }
+    public static func decide(policy: ResolutionPolicy,saved: ResolutionSpec?,current: ResolutionSpec?,modes: [LiveMode],
+                              blocked: ResolutionIssue?,conflicts: [String]) -> Decision {
+        guard policy != .off else { return .skip(.policyOff) }
+        if let blocked { return .skip(.blocked(blocked)) }
+        guard let saved else { return .skip(.noSaved) }
+        if let current,current.sameMode(as:saved) { return .skip(.alreadyThere) }
+        guard case .success(let mode)=ResolutionMatcher.match(saved,in:modes) else { return .skip(.notOffered) }
+        if policy == .auto { return conflicts.isEmpty ? .auto(mode) : .skip(.thirdParty(conflicts)) }
+        return .ask(mode)
+    }
 }
 
 /// Screen events caused by LayoutKeeper's own resolution switch are not a plug-in, wake or unplug (same idea as

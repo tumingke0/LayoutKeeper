@@ -634,6 +634,7 @@ struct DisplaySettings: View {
     var body: some View {
         Form {
             ArrangementSettingsSection(model:model)
+            ResolutionSettingsSection(controller:model.resolution)
             Section(lk("菜单栏")) {
                 Toggle(lk("在菜单中显示亮度滑块"),isOn:$control.showInMenu)
                 Toggle(lk("在菜单中显示「切换输入源」"),isOn:$control.inputMenu)

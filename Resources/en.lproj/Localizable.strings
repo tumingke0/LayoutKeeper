@@ -1072,3 +1072,16 @@
 "「%@」的分辨率被改回去了" = "The resolution of “%@” was changed back";
 "可能是其他软件改的。" = "Another app may have done it.";
 "可能是 %@ 改的，建议在它里面设置分辨率。" = "%@ may have done it. Set the resolution there.";
+"不处理" = "Do nothing";
+"先问我" = "Ask me";
+"没有自动切换「%@」的分辨率" = "Resolution of “%@” was not switched automatically";
+"要把「%@」切换到保存的分辨率吗？" = "Switch “%@” to the saved resolution?";
+"现在是 %@，保存的是 %@。" = "Now %@. Saved: %@.";
+"切换后屏幕状态不对，已还原" = "The screen wasn't right after the switch, so it was reverted";
+"已把「%@」切换到 %@" = "Switched “%@” to %@";
+"这块屏的分辨率设置已改成「先问我」。" = "This monitor's resolution setting is now “Ask me”.";
+"接上屏幕时先切到保存的分辨率，再恢复窗口。保存分辨率在菜单栏「分辨率」里。「自动」会先试用，确认屏幕正常再保存；BetterDisplay、MonitorControl、Lunar 在运行时，自动切换会跳过。" = "When a monitor connects, the saved resolution is switched to first, then windows are restored. Save a resolution from the “Resolution” menu. “Automatic” tries it first and keeps it only if the screen looks right. It is skipped while BetterDisplay, MonitorControl or Lunar is running.";
+"没有连接外接屏" = "No external monitor connected";
+"接上时" = "On connect";
+"还没有保存分辨率。先在菜单栏「分辨率」里保存。" = "No resolution saved yet. Save one from the “Resolution” menu.";
+"现在：%@ · 已保存：%@" = "Now: %@ · Saved: %@";
