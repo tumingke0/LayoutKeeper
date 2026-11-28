@@ -90,6 +90,20 @@ struct SceneEditor: View {
                 Picker(lk("窗口摆放"),selection:$scene.layout) {
                     ForEach(layoutOptions) { Text($0.title).tag($0.layout) }
                 }
+                Picker(lk("接上屏幕时"),selection:$scene.trigger) {
+                    ForEach(SceneTriggerMode.allCases,id:\.self) { Text($0.title).tag($0) }
+                }
+                if scene.trigger != .off {
+                    Picker(lk("屏幕"),selection:Binding(get:{ scene.triggerScreens.first ?? "" },set:{ scene.triggerScreens=$0.isEmpty ? [] : [$0] })) {
+                        Text(lk("选一块屏幕")).tag("")
+                        ForEach(model.savedScreens) { Text($0.name).tag($0.key) }
+                    }
+                    Text(lk("接上这块屏时，用这个场景代替窗口恢复。同一块屏一分钟内只运行一次。"))
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                    if scene.trigger == .auto && !scene.quitApps.isEmpty {
+                        Text(lk("自动运行时也会退出上面列的应用。")).font(.caption).foregroundStyle(.orange).fixedSize(horizontal:false,vertical:true)
+                    }
+                }
                 Text(lk("退出应用用的是正常退出，有没保存的文档时应用会自己问你。"))
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             }

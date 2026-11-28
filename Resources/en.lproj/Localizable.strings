@@ -1143,3 +1143,8 @@
 "要退出的应用" = "Apps to quit";
 "运行" = "Run";
 "退出应用用的是正常退出，有没保存的文档时应用会自己问你。" = "Apps are quit normally. An app with unsaved documents will ask you itself.";
+"接上了「%@」，要运行场景「%@」吗？" = "“%@” connected. Run scene “%@”?";
+"屏幕" = "Screen";
+"选一块屏幕" = "Choose a screen";
+"接上这块屏时，用这个场景代替窗口恢复。同一块屏一分钟内只运行一次。" = "When this screen connects, the scene runs instead of the window restore. At most once a minute per screen.";
+"自动运行时也会退出上面列的应用。" = "Running automatically also quits the apps listed above.";

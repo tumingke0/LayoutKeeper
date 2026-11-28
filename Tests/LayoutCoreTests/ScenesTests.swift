@@ -101,4 +101,23 @@ final class ScenesTests: XCTestCase {
         XCTAssertNotNil(StatusMenuModel.build(s).first{ $0.id=="scenes" })
         XCTAssertNil(StatusMenuModel.build(MenuState()).first{ $0.id=="scenes" })
     }
+
+    func testConnectDecision() {
+        let ask=LayoutScene(id:"A",name:"开会",trigger:.ask,triggerScreens:["office"])
+        let auto=LayoutScene(id:"B",name:"写代码",trigger:.auto,triggerScreens:["home"])
+        let off=LayoutScene(id:"C",name:"关",trigger:.off,triggerScreens:["lab"])
+        var g=SceneConnectGate(); let t=Date(timeIntervalSince1970:100)
+        XCTAssertEqual(g.decide("office",scenes:[ask,auto,off],at:t),.ask(ask))
+        XCTAssertEqual(g.decide("home",scenes:[ask,auto,off],at:t),.run(auto))
+        XCTAssertEqual(g.decide("lab",scenes:[ask,auto,off],at:t),.none,"trigger off: the usual restore")
+        XCTAssertEqual(g.decide("nowhere",scenes:[ask,auto,off],at:t),.none)
+        // A flaky cable: plugged again within a minute, nothing runs (and no restore either).
+        XCTAssertEqual(g.decide("home",scenes:[ask,auto,off],at:t+20),.recentlyRan(auto))
+        XCTAssertEqual(g.decide("home",scenes:[ask,auto,off],at:t+75),.run(auto))
+        XCTAssertEqual(g.decide("home",scenes:[],at:t+200),.none,"no scenes: unchanged connect flow")
+    }
+    func testRunSceneNoticeAction() {
+        XCTAssertEqual(NoticeAction.runScene.title,"运行")
+        XCTAssertTrue(NoticeRouting.knownActionSets.contains([.runScene]))
+    }
 }

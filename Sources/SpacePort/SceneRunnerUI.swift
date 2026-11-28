@@ -202,6 +202,27 @@ final class SceneController: ObservableObject {
         return (record.isEmpty ? nil : TidyRecord(screenSet:set,moves:record,at:Date()),failed,plan.unplaced)
     }
 
+    // MARK: Screen connected
+
+    private var gate=SceneConnectGate()
+    /// Called by the reconnect flow once the screens settled. nil: no scene for this screen, restore as usual.
+    /// Otherwise the log note and what to do once the attach session is closed (the scene replaces the restore).
+    func takeOver(key: String,screenName: String) -> (note: String,start: () -> Void)? {
+        guard loadProblem == nil else { return nil }
+        switch gate.decide(key,scenes:scenes,at:Date()) {
+        case .none: return nil
+        case .recentlyRan(let s):
+            return ("scene \(RestoreLog.hash(s.id)) ran less than 60s ago",{})
+        case .run(let s):
+            return ("scene \(RestoreLog.hash(s.id)) runs instead of restore",{ [weak self] in self?.run(s,reason:"connect") })
+        case .ask(let s):
+            return ("scene \(RestoreLog.hash(s.id)) asked instead of restore",{ [weak self] in
+                self?.model?.notify?(UserNotice(title:lk("接上了「%@」，要运行场景「%@」吗？",screenName,s.name),
+                                                actions:[UserNotice.Action(.runScene){ [weak self] in self?.run(id:s.id,reason:"connect ask") }],duration:60))
+            })
+        }
+    }
+
     // MARK: Undo
 
     func undoLast() {

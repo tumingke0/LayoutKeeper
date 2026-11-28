@@ -155,6 +155,19 @@ public struct SceneConnectGate {
     public static func scene(for key: String,in scenes: [LayoutScene]) -> LayoutScene? {
         scenes.first{ $0.trigger != .off && $0.triggerScreens.contains(key) }
     }
+    public enum Decision: Equatable {
+        /// No scene for this screen: the usual restore runs.
+        case none
+        /// The scene ran less than a minute ago: neither it nor the restore runs again.
+        case recentlyRan(LayoutScene)
+        case run(LayoutScene), ask(LayoutScene)
+    }
+    /// A screen connected and settled. A screen with a scene trigger never gets the usual restore as well.
+    public mutating func decide(_ key: String,scenes: [LayoutScene],at now: Date) -> Decision {
+        guard let s=Self.scene(for:key,in:scenes) else { return .none }
+        guard allow(key,at:now) else { return .recentlyRan(s) }
+        return s.trigger == .auto ? .run(s) : .ask(s)
+    }
     /// True when the screen may run its scene now (and notes it).
     public mutating func allow(_ key: String,at now: Date) -> Bool {
         if let t=last[key],now.timeIntervalSince(t)<Self.window { return false }
