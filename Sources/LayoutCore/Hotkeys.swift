@@ -50,18 +50,36 @@ public struct Hotkey: Codable, Hashable {
 }
 
 public enum HotkeyAction: String, CaseIterable, Codable {
-    case save, restore, undo
+    case save, restore, undo, tidy, undoTidy
     public var title: String {
-        switch self { case .save: return lk("保存当前布局"); case .restore: return lk("恢复布局"); case .undo: return lk("撤销上次恢复") }
+        switch self {
+        case .save: return lk("保存当前布局"); case .restore: return lk("恢复布局"); case .undo: return lk("撤销上次恢复")
+        case .tidy: return lk("整理当前屏幕"); case .undoTidy: return lk("撤销整理")
+        }
     }
 }
 
 public struct HotkeySettings: Codable, Equatable {
     public var enabled=true
     public var keys: [HotkeyAction:Hotkey]
+    /// 1: 整理当前屏幕 and 撤销整理 were added. Settings saved before that get their default keys once.
+    public var version=1
     public init(enabled: Bool = true, keys: [HotkeyAction:Hotkey]) { self.enabled=enabled; self.keys=keys }
-    /// ⌃⌥⌘S / ⌃⌥⌘R / ⌃⌥⌘Z.
-    public static let defaults=HotkeySettings(keys:[.save:Hotkey(keyCode:1,modifiers:Hotkey.hyper),.restore:Hotkey(keyCode:15,modifiers:Hotkey.hyper),.undo:Hotkey(keyCode:6,modifiers:Hotkey.hyper)])
+    enum CodingKeys: String, CodingKey { case enabled, keys, version }
+    public init(from decoder: Decoder) throws {
+        let c=try decoder.container(keyedBy:CodingKeys.self)
+        enabled=try c.decodeIfPresent(Bool.self,forKey:.enabled) ?? true
+        keys=try c.decode([HotkeyAction:Hotkey].self,forKey:.keys)
+        if (try c.decodeIfPresent(Int.self,forKey:.version) ?? 0)<1 {
+            for (action,key) in Self.addedInV1 where keys[action] == nil { keys[action]=key }
+        }
+        version=1
+    }
+    /// ⌃⌥⌘T tidy, ⌃⌥⌘U undo tidy.
+    static let addedInV1: [HotkeyAction:Hotkey]=[.tidy:Hotkey(keyCode:17,modifiers:Hotkey.hyper),.undoTidy:Hotkey(keyCode:32,modifiers:Hotkey.hyper)]
+    /// ⌃⌥⌘S / ⌃⌥⌘R / ⌃⌥⌘Z / ⌃⌥⌘T / ⌃⌥⌘U.
+    public static let defaults=HotkeySettings(keys:[.save:Hotkey(keyCode:1,modifiers:Hotkey.hyper),.restore:Hotkey(keyCode:15,modifiers:Hotkey.hyper),.undo:Hotkey(keyCode:6,modifiers:Hotkey.hyper),
+                                                     .tidy:Hotkey(keyCode:17,modifiers:Hotkey.hyper),.undoTidy:Hotkey(keyCode:32,modifiers:Hotkey.hyper)])
     /// The shortcut to show in menus (nil when hotkeys are off or the key is cleared).
     public func shown(_ action: HotkeyAction) -> Hotkey? { enabled ? keys[action] : nil }
 }

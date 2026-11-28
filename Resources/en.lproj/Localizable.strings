@@ -1090,3 +1090,15 @@
 "退出应用再打开时，把窗口放回原来的位置。已经在原位、或你刚拖过的窗口不会动。接屏恢复、切换分辨率、开机时不处理。记录只存在这台 Mac 上。" = "When you quit an app and open it again, its windows go back where they were. Windows already in place, or ones you just moved, stay put. Paused while screens reconnect, resolution changes, or the Mac starts up. Records stay on this Mac.";
 "已记住 %@ 个应用的窗口位置" = "Remembered windows for %@ apps";
 "清除记录" = "Clear Memory";
+"整理当前屏幕" = "Tidy This Screen";
+"撤销整理" = "Undo Tidy";
+"已整理 %@ 个窗口" = "Tidied %@ windows";
+"已撤销整理 %@ 个窗口" = "Undid tidy for %@ windows";
+"这块屏幕上没有可整理的窗口" = "No windows to tidy on this screen";
+"窗口太多，排不下" = "Too many windows to fit";
+"没有整理成功" = "Could not tidy";
+"%@ 个窗口放不下，没有动" = "%@ windows did not fit and were left alone";
+"%@ 个窗口刚被你移动，没有动" = "%@ windows were just moved by you and were left alone";
+"%@ 个窗口已被移动或关闭，没有动" = "%@ windows were moved or closed and were left alone";
+"屏幕变过，不能撤销" = "Screens changed, can't undo";
+"没有可撤销的整理" = "Nothing to undo";

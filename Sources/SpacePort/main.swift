@@ -171,6 +171,8 @@ final class Model: ObservableObject {
     lazy var resolution=ResolutionController(model:self)
     /// 「应用重开后窗口回原位」 (off by default).
     lazy var relaunch=RelaunchRestore(model:self)
+    /// 「整理当前屏幕」 (on request only).
+    lazy var tidy=TidyController(model:self)
     var showArrangementConfirm: ((ArrangementPreview) -> Void)?
     var hideArrangementConfirm: (() -> Void)?
     /// An attach (plug-in / wake) restore is pending or running.
@@ -448,7 +450,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowD
     }
     func perform(hotkey action: HotkeyAction) {
         guard model.recordingHotkey == nil,model.recordingPresetHotkey == nil else { return }
-        switch action { case .save: run("save"); case .restore: run("restore"); case .undo: run("undo") }
+        switch action { case .save: run("save"); case .restore: run("restore"); case .undo: run("undo"); case .tidy: run("tidy"); case .undoTidy: run("undoTidy") }
     }
     @objc func menuAction(_ sender: NSMenuItem) { if let id=sender.representedObject as? String { run(id) } }
     func run(_ id: String) {
@@ -457,6 +459,8 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowD
         case "restore": if debounce(id) { model.quickRestore() }
         case "previewRestore": showPreviewPanel(rescan:true)
         case "undo": if debounce(id) { model.quickUndo() }
+        case "tidy": if debounce(id) { model.tidy.tidy() }
+        case "undoTidy": if debounce(id) { model.tidy.undo() }
         case "mode.off": model.autoRestoreMode = .off
         case "mode.ask": model.autoRestoreMode = .ask
         case "mode.auto": model.autoRestoreMode = .auto

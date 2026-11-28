@@ -17,7 +17,7 @@ final class StatusMenuModelTests: XCTestCase {
     func testNormalOrderShortcutsAndStatusLine() {
         var s=state(); s.canUndo=true
         let items=StatusMenuModel.build(s)
-        XCTAssertEqual(ids(items),["status","save","restore","undo","sep1","mode","keepAwake","keyboardClean","sep2","open","checkUpdates","settings","quit"])
+        XCTAssertEqual(ids(items),["status","save","restore","undo","tidy","sep1","mode","keepAwake","keyboardClean","sep2","open","checkUpdates","settings","quit"])
         XCTAssertTrue(item(items,"status")!.title.hasPrefix("公司 · 7 个窗口 · "))
         XCTAssertTrue(item(items,"status")!.title.hasSuffix("09:42"))
         XCTAssertFalse(item(items,"status")!.enabled)
@@ -69,7 +69,7 @@ final class HotkeyRegistrarTests: XCTestCase {
     func testAllRegisteredWithDefaults() {
         var attempted=[HotkeyAction]()
         let status=HotkeyRegistrar.register(.defaults) { action,key in attempted.append(action); XCTAssertEqual(key.modifiers.carbonFlags,0x1900); return true }
-        XCTAssertEqual(attempted,[.save,.restore,.undo])
+        XCTAssertEqual(attempted,[.save,.restore,.undo,.tidy,.undoTidy])
         XCTAssertEqual(Set(status.values),[.active])
     }
     func testSystemRefusalIsReportedAsConflictOthersStillRegister() {
@@ -85,7 +85,7 @@ final class HotkeyRegistrarTests: XCTestCase {
         settings.keys[.restore]=Hotkey(keyCode:15,modifiers:[.shift])
         var attempts=0
         let status=HotkeyRegistrar.register(settings) { _,_ in attempts+=1; return true }
-        XCTAssertEqual(attempts,1)
+        XCTAssertEqual(attempts,3,"save, tidy and undoTidy; the duplicate and the invalid key never reach the system")
         XCTAssertEqual(status[.undo],.conflict("与「保存当前布局」重复"))
         if case .invalid? = status[.restore] {} else { XCTFail() }
     }

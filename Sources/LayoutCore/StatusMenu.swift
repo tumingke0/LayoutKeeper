@@ -102,6 +102,10 @@ public struct MenuState {
     public var leftoverDeleteCount: Int?
     /// 0.6.19: 「分辨率」 (external monitors only); nil hides it.
     public var resolution: ResolutionMenu?
+    /// 「整理当前屏幕」 has something to undo.
+    public var canUndoTidy=false
+    /// Why 「整理当前屏幕」 can't run right now (nil when it can).
+    public var tidyBlock: String?
     public init() {}
 }
 
@@ -169,6 +173,10 @@ public enum StatusMenuModel {
         }
         if s.canUndo {
             items.append(MenuItemModel(kind:.action,id:"undo",title:lk("撤销上次恢复"),symbol:"arrow.uturn.left",enabled:s.trusted && !s.busy,reason:s.trusted ? nil : lk("需要辅助功能权限"),hotkey:s.hotkeys.shown(.undo)))
+        }
+        items.append(MenuItemModel(kind:.action,id:"tidy",title:lk("整理当前屏幕"),symbol:"square.grid.2x2",enabled:s.tidyBlock == nil,reason:s.tidyBlock,hotkey:s.hotkeys.shown(.tidy)))
+        if s.canUndoTidy {
+            items.append(MenuItemModel(kind:.action,id:"undoTidy",title:lk("撤销整理"),symbol:"arrow.uturn.left.circle",enabled:s.tidyBlock == nil,reason:s.tidyBlock,hotkey:s.hotkeys.shown(.undoTidy)))
         }
         if s.monitorName != nil,!s.layouts.isEmpty {
             let block=blocker(s,needsLayout:false)
