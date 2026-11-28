@@ -32,7 +32,13 @@ final class SceneController: ObservableObject {
     private var url: URL? { model?.layoutDirectory?.appendingPathComponent("scenes.json") }
     func load() {
         guard !RenderMode.snapshot,let url,FileManager.default.fileExists(atPath:url.path) else { return }
-        do { scenes=try SceneStore.decode(Data(contentsOf:url)); loadProblem=nil }
+        do {
+            let loaded=try SceneStore.decode(Data(contentsOf:url))
+            // 04-a: screen keys become DisplayRefs; written back only when something changed.
+            let live=DisplayRefReader.assignment()
+            scenes=loaded.map{ $0.migrated(live:live) }; loadProblem=nil
+            if scenes != loaded { persist() }
+        }
         catch { loadProblem=lk("场景文件读不出来，没有改动它"); model?.logRestore("scenes: load failed (\(String(describing:error).prefix(80)))") }
     }
     private func persist() {
@@ -88,7 +94,7 @@ final class SceneController: ObservableObject {
     private func layoutSource(_ l: SceneLayout) -> LayoutSource {
         guard l.kind != .none else { return .none }
         guard let model,let key=l.screen,let library=model.screenLibrary else { return .problem(lk("找不到这个布局")) }
-        guard let monitor=model.currentExternalMonitor,monitor.identity.key==key else { return .problem(lk("布局对应的屏幕没有接上")) }
+        guard let monitor=model.currentExternalMonitor,monitor.storageKey==key || monitor.identity.key==key else { return .problem(lk("布局对应的屏幕没有接上")) }
         let token=monitor.runtimeDisplayToken
         switch l.kind {
         case .none: return .none

@@ -278,6 +278,8 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowD
     lazy var displayCoordinator=DisplayControlCoordinator(control:model.displayControl)
     func applicationDidFinishLaunching(_ notification: Notification) {
         MonitorRecognition.layoutMode=model.layoutMode
+        // 04: 「多块外接屏（测试）」, off unless the user turned it on.
+        MultiMonitorBeta.enabled = !RenderMode.snapshot && (Prefs.store?.bool(forKey:MultiMonitorBeta.preferenceKey) ?? false)
         model.configureEmptyWindowTrial()
         model.migrateArrangementPresets()
         updater=AppUpdater.makeIfConfigured(); model.updater=updater

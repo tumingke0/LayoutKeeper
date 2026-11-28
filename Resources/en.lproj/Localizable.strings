@@ -1148,3 +1148,8 @@
 "选一块屏幕" = "Choose a screen";
 "接上这块屏时，用这个场景代替窗口恢复。同一块屏一分钟内只运行一次。" = "When this screen connects, the scene runs instead of the window restore. At most once a minute per screen.";
 "自动运行时也会退出上面列的应用。" = "Running automatically also quits the apps listed above.";
+"%@（左边）" = "%@ (left)";
+"%@（右边）" = "%@ (right)";
+"%@（上方）" = "%@ (above)";
+"%@（下方）" = "%@ (below)";
+"%@（第 %@ 块）" = "%@ (#%@)";

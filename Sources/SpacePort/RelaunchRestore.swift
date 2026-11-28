@@ -73,7 +73,10 @@ final class RelaunchRestore: ObservableObject {
     // MARK: Record
 
     static func displays() -> [DisplayBounds] {
-        DisplayArrangementIO.live().filter{ !$0.mirrored }.map{ DisplayBounds(key:$0.key,frame:Rect(Double($0.x),Double($0.y),Double($0.width),Double($0.height))) }
+        // 04-a: keyed by DisplayRef; twins told apart only by UUID get no screen-set key (nothing recorded or restored).
+        let (live,refs)=DisplayRefReader.live()
+        if live.contains(where:{ refs.isAmbiguous($0.uuid) && !$0.mirrored }) { return live.filter{ !$0.mirrored }.map{ DisplayBounds(key:"ambiguous",frame:Rect(Double($0.x),Double($0.y),Double($0.width),Double($0.height))) } }
+        return live.filter{ !$0.mirrored }.map{ DisplayBounds(key:$0.key,frame:Rect(Double($0.x),Double($0.y),Double($0.width),Double($0.height))) }
     }
     static func screenSet(_ displays: [DisplayBounds]) -> String? { WindowMemory.screenSetKey(displays.map(\.key)) }
 
@@ -112,9 +115,25 @@ final class RelaunchRestore: ObservableObject {
         if let f=files[set] { return f }
         var f=WindowMemoryFile(screenSet:set)
         if let u=url(set),let data=try? Data(contentsOf:u),let loaded=try? Self.decoder.decode(WindowMemoryFile.self,from:data),loaded.screenSet==set { f=loaded }
+        else if let old=migratedFile(for:set) { f=old; dirty.insert(set) }
         if f.prune(now:Date())>0 { dirty.insert(set) }
         files[set]=f
         return f
+    }
+    /// 04-a: a file written under an older screen-set key that migrates to `set` (same monitors, older naming).
+    private func migratedFile(for set: String) -> WindowMemoryFile? {
+        guard let dir=directory,let names=try? FileManager.default.contentsOfDirectory(atPath:dir.path) else { return nil }
+        let live=DisplayRefReader.assignment()
+        for name in names where name.hasSuffix(".json") {
+            let stem=String(name.dropLast(5))
+            guard stem != set,DisplayRefMigration.migrateSetKey(stem,live:live) == set,
+                  let data=try? Data(contentsOf:dir.appendingPathComponent(name)),var f=try? Self.decoder.decode(WindowMemoryFile.self,from:data) else { continue }
+            model?.logRestore("relaunch: memory file migrated to DisplayRef names")
+            f.screenSet=set
+            for (b,app) in f.apps { f.apps[b]?.windows=app.windows.map{ var w=$0; if case .rename(let n)=DisplayRefMigration.migrate(w.displayKey,live:live) { w.displayKey=n }; return w } }
+            return f
+        }
+        return nil
     }
     private func scheduleWrite() {
         guard writeWork == nil else { return }

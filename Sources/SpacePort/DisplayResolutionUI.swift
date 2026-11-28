@@ -46,7 +46,11 @@ final class ResolutionController: ObservableObject {
     /// An automatic switch checks the screen is alive and in the new mode this long after the app-only preview.
     static let autoVerifyDelay: TimeInterval=1.5
 
-    init(model: Model) { self.model=model }
+    init(model: Model) {
+        self.model=model
+        // 04-a: older keys become DisplayRefs (only the "key#UUID" form changes; plain keys are refs already).
+        if !RenderMode.snapshot { let m=profile.migrated(live:DisplayRefReader.assignment()); if m != profile { profile=m } }
+    }
 
     private func log(_ s: String) { model?.logRestore(s) }
     private func notify(_ title: String,_ detail: String? = nil,duration: TimeInterval = 4) {
@@ -70,9 +74,10 @@ final class ResolutionController: ObservableObject {
     struct Target { var live: LiveDisplay; var blocked: ResolutionIssue? }
     /// Connected external monitors with what blocks them (twins share a key and can't be told apart yet).
     func externals() -> [Target] {
-        let ext=DisplayArrangementIO.live().filter{ !$0.builtIn }.sorted{ $0.id<$1.id }
-        let twins=ResolutionMatcher.twinKeys(ext.map(\.key))
-        return ext.map{ Target(live:$0,blocked:ResolutionMatcher.blocked(mirrored:$0.mirrored,asleep:$0.asleep,twins:twins.contains($0.key))) }
+        // 04-a: keyed by DisplayRef (the plain key unless a twin is connected); twins told apart only by UUID stay blocked.
+        let (live,refs)=DisplayRefReader.live()
+        let ext=live.filter{ !$0.builtIn }.sorted{ $0.id<$1.id }
+        return ext.map{ Target(live:$0,blocked:ResolutionMatcher.blocked(mirrored:$0.mirrored,asleep:$0.asleep,twins:refs.isAmbiguous($0.uuid))) }
     }
     func menu() -> ResolutionMenu? {
         guard !RenderMode.snapshot else { return nil }
@@ -287,7 +292,7 @@ extension ResolutionController {
 
     /// Back to "never looked at" for monitors that are gone, so plugging one in again counts as a new connection.
     func forgetDisconnected() {
-        let online=Set(DisplayArrangementIO.live().map(token))
+        let online=Set(DisplayRefReader.live().displays.map(token))
         handled=handled.filter{ online.contains($0) }
         hintedThirdParty=hintedThirdParty.filter{ online.contains($0) }
     }

@@ -104,7 +104,7 @@ final class ReconnectCoordinator {
         session.notBusy()
         model.refreshAuthorization(); guard model.trusted else { close(id,"skipped reason=no-accessibility-permission"); return }
         // 0.6.25: a screen with a scene trigger runs (or asks about) the scene instead of this restore.
-        if let scene=model.scenes.takeOver(key:monitor.identity.key,screenName:model.monitorPreferences.displayName(monitor.identity)) { close(id,"skipped reason=\(scene.note)"); DispatchQueue.main.async(execute:scene.start); return }
+        if let scene=model.scenes.takeOver(key:monitor.storageKey,screenName:model.monitorPreferences.displayName(monitor.identity)) { close(id,"skipped reason=\(scene.note)"); DispatchQueue.main.async(execute:scene.start); return }
         guard model.externalRecord != nil || model.activeArrival(for:monitor.identity,saved:nil) != nil else { close(id,"skipped reason=no-saved-layout-or-live-record-for-\(RestoreLog.key(monitor.identity.key))"); return }
         let name=model.monitorPreferences.displayName(monitor.identity)
         let action=ReconnectPolicy.action(global:model.autoRestoreMode,perMonitor:model.monitorPreferences.restore(monitor.identity.key),pausedUntil:model.pausedUntil,now:Date())
