@@ -106,6 +106,8 @@ public struct MenuState {
     public var canUndoTidy=false
     /// Why 「整理当前屏幕」 can't run right now (nil when it can).
     public var tidyBlock: String?
+    /// 「场景」 submenu; nil hides it.
+    public var scenes: SceneMenu?
     public init() {}
 }
 
@@ -187,6 +189,7 @@ public enum StatusMenuModel {
             children.append(MenuItemModel(kind:.action,id:"open",title:lk("管理版式…")))
             items.append(MenuItemModel(kind:.submenu,id:"layouts",title:lk("切换版式"),symbol:"square.stack.3d.up",children:children))
         }
+        if let sc=s.scenes { items.append(sc.menuItem) }
         if let a=s.arrangement { items.append(arrangementMenu(a)) }
         if let r=s.resolution { items.append(r.menuItem) }
         if let input=s.inputMenu?.menuItem { items.append(input) }

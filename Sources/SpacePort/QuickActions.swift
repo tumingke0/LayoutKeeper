@@ -26,7 +26,7 @@ enum SaveOutcome { case saved(count: Int, replaced: Bool), cancelled, failed(Str
 /// Actions shared by the menu bar, global hotkeys, the main window and the reconnect flow.
 extension Model {
     var currentMonitorName: String? { currentExternalMonitor.map{ monitorPreferences.displayName($0.identity) } }
-    var busy: Bool { restoring || selfTestRunning || checkingCapture || arrangementPreview != nil || resolution.preview != nil || tidy.running }
+    var busy: Bool { restoring || selfTestRunning || checkingCapture || arrangementPreview != nil || resolution.preview != nil || tidy.running || scenes.running }
     func menuState(optionHeld: Bool) -> MenuState {
         var s=MenuState()
         s.monitorName=currentMonitorName
@@ -44,6 +44,7 @@ extension Model {
         s.arrangement=arrangementMenu()
         s.resolution=resolution.menu()
         s.canUndoTidy=tidy.canUndo; s.tidyBlock=tidy.blockReason()
+        s.scenes=scenes.menu()
         s.inputMenu=displayControl.inputMenuModel()
         s.keyboardCleaning=keyboardCleaning
         s.leftoverDeleteCount=leftoverSpaces.menuOffer()

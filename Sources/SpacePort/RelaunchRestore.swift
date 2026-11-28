@@ -62,6 +62,7 @@ final class RelaunchRestore: ObservableObject {
         if !model.trusted { return "no permission" }
         if model.attachInProgress() { return "attach session" }
         if model.tidy.isActive { return "tidy screen" }
+        if model.scenes.isActive { return "scene" }
         if model.busy || model.showingQuickRestore || model.autoSpaces.running { return "busy" }
         if model.ownArrangementChange() { return "display change" }
         if model.resolution.busyReason() != nil { return "resolution switch" }

@@ -173,6 +173,8 @@ final class Model: ObservableObject {
     lazy var relaunch=RelaunchRestore(model:self)
     /// 「整理当前屏幕」 (on request only).
     lazy var tidy=TidyController(model:self)
+    /// 「场景」.
+    lazy var scenes=SceneController(model:self)
     var showArrangementConfirm: ((ArrangementPreview) -> Void)?
     var hideArrangementConfirm: (() -> Void)?
     /// An attach (plug-in / wake) restore is pending or running.
@@ -363,6 +365,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowD
         model.attachInProgress={ [weak self] in self?.reconnect?.attachActive ?? false }
         model.liveRecorder.start(model:model)
         model.relaunch.launch()
+        model.scenes.load()
         displayCoordinator.start(trusted:{ AXIsProcessTrusted() })
         let timer=Timer(timeInterval:2,repeats:true) { [weak self] _ in
             self?.model.refreshAuthorization()
@@ -461,6 +464,9 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowD
         case "undo": if debounce(id) { model.quickUndo() }
         case "tidy": if debounce(id) { model.tidy.tidy() }
         case "undoTidy": if debounce(id) { model.tidy.undo() }
+        case SceneMenu.undoID: if debounce(id) { model.scenes.undoLast() }
+        case SceneMenu.manageID: showSettings(.scenes)
+        case let s where s.hasPrefix(SceneMenu.runPrefix): if debounce("scene") { model.scenes.run(id:String(s.dropFirst(SceneMenu.runPrefix.count)),reason:"menu") }
         case "mode.off": model.autoRestoreMode = .off
         case "mode.ask": model.autoRestoreMode = .ask
         case "mode.auto": model.autoRestoreMode = .auto

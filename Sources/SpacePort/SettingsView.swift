@@ -5,7 +5,7 @@ import SwiftUI
 import LayoutCore
 import MacAdapters
 
-enum SettingsTab: String, CaseIterable { case general, displays, diagnostics }
+enum SettingsTab: String, CaseIterable { case general, displays, scenes, diagnostics }
 
 struct SettingsView: View {
     @ObservedObject var model: Model
@@ -13,6 +13,7 @@ struct SettingsView: View {
         TabView(selection:$model.settingsTab) {
             GeneralSettings(model:model).tabItem { Label(lk("通用"),systemImage:"gearshape") }.tag(SettingsTab.general)
             DisplaySettings(control:model.displayControl,model:model).tabItem { Label(lk("显示器"),systemImage:"sun.max") }.tag(SettingsTab.displays)
+            SceneSettings(model:model,controller:model.scenes).tabItem { Label(lk("场景"),systemImage:"play.rectangle.on.rectangle") }.tag(SettingsTab.scenes)
             DiagnosticsSettings(model:model).tabItem { Label(lk("诊断"),systemImage:"stethoscope") }.tag(SettingsTab.diagnostics)
         }
         .frame(width:660,height:620)
