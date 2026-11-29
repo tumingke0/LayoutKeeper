@@ -4,7 +4,7 @@ import Foundation
 
 /// One description of the menu-bar menu, used both by the real NSMenu and by the snapshot renderer.
 public struct MenuItemModel: Equatable, Identifiable {
-    public enum Kind: Equatable { case status, action, separator, submenu }
+    public enum Kind: Equatable { case status, action, separator, submenu, header }
     public var kind: Kind
     public var id: String
     public var title: String
@@ -20,6 +20,8 @@ public struct MenuItemModel: Equatable, Identifiable {
         self.kind=kind; self.id=id; self.title=title; self.symbol=symbol; self.enabled=enabled; self.reason=reason; self.hotkey=hotkey; self.menuKey=menuKey; self.checked=checked; self.children=children
     }
     public static func separator(_ id: String) -> MenuItemModel { MenuItemModel(kind:.separator,id:id,title:"") }
+    /// A small grey group title (「布局」「整理」…), not clickable.
+    public static func header(_ id: String,_ title: String) -> MenuItemModel { MenuItemModel(kind:.header,id:id,title:title,enabled:false) }
     public var shortcutText: String? { hotkey?.display ?? menuKey.map{"⌘"+$0.uppercased()} }
 }
 
@@ -164,7 +166,7 @@ public enum StatusMenuModel {
     public static func build(_ s: MenuState) -> [MenuItemModel] {
         var status=statusLine(s)
         if let f=s.monitorFocus { status=lk("已连接 %@ 块外接屏", "\(f.entries.count)")+(s.monitorName == nil ? "" : " · "+status) }
-        var items=[MenuItemModel(kind:.status,id:"status",title:status,symbol:s.monitorName == nil ? "display.trianglebadge.exclamationmark" : "display",enabled:false)]
+        var items=[MenuItemModel.header("hdr.layout",lk("布局")),MenuItemModel(kind:.status,id:"status",title:status,symbol:s.monitorName == nil ? "display.trianglebadge.exclamationmark" : "display",enabled:false)]
         if let f=s.monitorFocus { items.append(f.item()) }
         if let notice=s.pendingNotice {
             items.append(MenuItemModel(kind:.action,id:"notice",title:notice,symbol:"bell.badge",reason:NoticeRouting.menuSubtitle(s.pendingNoticeDetail)))
@@ -183,11 +185,6 @@ public enum StatusMenuModel {
         if s.canUndo {
             items.append(MenuItemModel(kind:.action,id:"undo",title:lk("撤销上次恢复"),symbol:"arrow.uturn.left",enabled:s.trusted && !s.busy,reason:s.trusted ? nil : lk("需要辅助功能权限"),hotkey:s.hotkeys.shown(.undo)))
         }
-        items.append(MenuItemModel(kind:.action,id:"tidy",title:lk("整理当前屏幕"),symbol:"square.grid.2x2",enabled:s.tidyBlock == nil,reason:s.tidyBlock,hotkey:s.hotkeys.shown(.tidy)))
-        if s.canUndoTidy {
-            items.append(MenuItemModel(kind:.action,id:"undoTidy",title:lk("撤销整理"),symbol:"arrow.uturn.left.circle",enabled:s.tidyBlock == nil,reason:s.tidyBlock,hotkey:s.hotkeys.shown(.undoTidy)))
-        }
-        if let t=s.autoTile { items.append(t.item) }
         if s.monitorName != nil,!s.layouts.isEmpty {
             let block=blocker(s,needsLayout:false)
             var children=s.layouts.enumerated().map { i,l in
@@ -198,10 +195,18 @@ public enum StatusMenuModel {
             items.append(MenuItemModel(kind:.submenu,id:"layouts",title:lk("切换版式"),symbol:"square.stack.3d.up",children:children))
         }
         if let sc=s.scenes { items.append(sc.menuItem) }
+        items.append(.separator("sep.tidy"))
+        items.append(.header("hdr.tidy",lk("整理")))
+        items.append(MenuItemModel(kind:.action,id:"tidy",title:lk("整理当前屏幕"),symbol:"square.grid.2x2",enabled:s.tidyBlock == nil,reason:s.tidyBlock,hotkey:s.hotkeys.shown(.tidy)))
+        if s.canUndoTidy {
+            items.append(MenuItemModel(kind:.action,id:"undoTidy",title:lk("撤销整理"),symbol:"arrow.uturn.left.circle",enabled:s.tidyBlock == nil,reason:s.tidyBlock,hotkey:s.hotkeys.shown(.undoTidy)))
+        }
+        if let t=s.autoTile { items.append(t.item) }
+        items.append(.separator("sep.screen"))
+        items.append(.header("hdr.screen",lk("屏幕")))
         if let a=s.arrangement { items.append(arrangementMenu(a)) }
         if let r=s.resolution { items.append(r.menuItem) }
         if let input=s.inputMenu?.menuItem { items.append(input) }
-        items.append(.separator("sep1"))
         var modes=AutoRestoreMode.allCases.map { mode in
             MenuItemModel(kind:.action,id:"mode.\(mode.rawValue)",title:mode.title,checked:s.globalMode == mode)
         }
@@ -211,6 +216,8 @@ public enum StatusMenuModel {
             modes.append(MenuItemModel(kind:.action,id:"mode.forget",title:lk("改回跟随上面的设置")))
         }
         items.append(MenuItemModel(kind:.submenu,id:"mode",title:lk("接上屏幕时"),symbol:"cable.connector.horizontal",children:modes))
+        items.append(.separator("sep.other"))
+        items.append(.header("hdr.other",lk("其他")))
         let keepAwakeItems=KeepAwakeMode.allCases.map { mode in
             MenuItemModel(kind:.action,id:"keepAwake.\(mode.rawValue)",title:mode.title,reason:mode.subtitle,checked:s.keepAwakeMode == mode)
         }

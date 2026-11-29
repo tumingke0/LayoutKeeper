@@ -1180,3 +1180,5 @@
 "设为大窗口" = "Make Big Window";
 "暂停或继续自动整理" = "Pause or Resume Auto Tiling";
 "给一块屏幕打开自动整理后生效" = "Works once auto tiling is on for a screen";
+"整理" = "Tidy";
+"其他" = "Other";

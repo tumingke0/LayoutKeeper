@@ -591,6 +591,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowD
         let optionHeld=NSEvent.modifierFlags.contains(.option)
         if model.displayControl.showInMenu {
             model.displayControl.refresh()
+            menu.addItem(.sectionHeader(title:lk("显示器")))
             let item=NSMenuItem(); let host=NSHostingView(rootView:DisplayMenuSection(control:model.displayControl))
             host.frame=NSRect(origin:.zero,size:host.fittingSize); item.view=host
             menu.addItem(item); menu.addItem(.separator())
@@ -638,7 +639,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowD
     func showSettings(_ tab: SettingsTab) {
         model.settingsTab=tab
         if settingsWindow == nil {
-            let w=NSWindow(contentRect:NSRect(x:0,y:0,width:660,height:620),styleMask:[.titled,.closable,.miniaturizable],backing:.buffered,defer:false)
+            let w=NSWindow(contentRect:NSRect(origin:.zero,size:SettingsView.size),styleMask:[.titled,.closable,.miniaturizable],backing:.buffered,defer:false)
             w.title=lk("LayoutKeeper 设置"); w.isReleasedWhenClosed=false; w.collectionBehavior=[.moveToActiveSpace]
             w.contentView=NSHostingView(rootView:SettingsView(model:model)); w.center(); settingsWindow=w
         }

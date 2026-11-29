@@ -17,7 +17,8 @@ final class StatusMenuModelTests: XCTestCase {
     func testNormalOrderShortcutsAndStatusLine() {
         var s=state(); s.canUndo=true
         let items=StatusMenuModel.build(s)
-        XCTAssertEqual(ids(items),["status","save","restore","undo","tidy","sep1","mode","keepAwake","keyboardClean","sep2","open","checkUpdates","settings","quit"])
+        XCTAssertEqual(ids(items),["hdr.layout","status","save","restore","undo","sep.tidy","hdr.tidy","tidy","sep.screen","hdr.screen","mode",
+                                   "sep.other","hdr.other","keepAwake","keyboardClean","sep2","open","checkUpdates","settings","quit"])
         XCTAssertTrue(item(items,"status")!.title.hasPrefix("公司 · 7 个窗口 · "))
         XCTAssertTrue(item(items,"status")!.title.hasSuffix("09:42"))
         XCTAssertFalse(item(items,"status")!.enabled)
@@ -26,6 +27,28 @@ final class StatusMenuModelTests: XCTestCase {
         XCTAssertEqual(item(items,"undo")?.shortcutText,"⌃⌥⌘Z")
         XCTAssertEqual(item(items,"settings")?.shortcutText,"⌘,")
         XCTAssertEqual(item(items,"quit")?.title,"退出 LayoutKeeper")
+    }
+    func testGroupsHoldTheirItems() {
+        var s=state(); s.canUndo=true; s.canUndoTidy=true
+        s.layouts=[MenuLayout(name:"写代码",active:true)]
+        s.autoTile=AutoTileMenu(screens:[.init(name:"Built-in",on:false)],paused:false)
+        let items=StatusMenuModel.build(s)
+        func group(_ id: String) -> [String] {
+            guard let start=items.firstIndex(where:{ $0.id == id }) else { return [] }
+            return Array(items[(start+1)...].prefix{ $0.kind != .separator }.map(\.id))
+        }
+        XCTAssertEqual(group("hdr.layout"),["status","save","restore","undo","layouts"])
+        XCTAssertEqual(group("hdr.tidy"),["tidy","undoTidy","autoTile"])
+        XCTAssertEqual(group("hdr.screen"),["mode"])
+        XCTAssertEqual(group("hdr.other"),["keepAwake","keyboardClean"])
+        let headers=items.filter{ $0.kind == .header }
+        XCTAssertEqual(headers.map(\.title),["布局","整理","屏幕","其他"])
+        XCTAssertTrue(headers.allSatisfy{ !$0.enabled && $0.children.isEmpty })
+    }
+    func testGroupTitlesHaveEnglish() {
+        let root=URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let table=NSDictionary(contentsOf:root.appendingPathComponent("Resources/en.lproj/Localizable.strings")) as? [String:String]
+        for k in ["显示器","布局","整理","屏幕","其他","通用","场景","诊断"] { XCTAssertNotNil(table?[k],"missing English for \(k)") }
     }
     func testOptionSwapsRestoreAndSettings() {
         var s=state(); s.optionHeld=true
@@ -302,7 +325,7 @@ final class MainWindowStateTests: XCTestCase {
         let items=StatusMenuModel.build(s)
         let item=items.first{ $0.id==StatusMenuModel.leftoverDeleteID }
         XCTAssertEqual(item?.title,"删除 4 个空桌面"); XCTAssertEqual(item?.enabled,true)
-        XCTAssertEqual(items.firstIndex{ $0.id==StatusMenuModel.leftoverDeleteID },1)
+        XCTAssertEqual(items.firstIndex{ $0.id==StatusMenuModel.leftoverDeleteID },2)   // under 「布局」 and the status line
         XCTAssertEqual(LeftoverSpaces.joinedTitle(restore:"已恢复 5 个窗口",count:4),"已恢复 5 个窗口 · 内置屏还有 4 个空桌面")
     }
 

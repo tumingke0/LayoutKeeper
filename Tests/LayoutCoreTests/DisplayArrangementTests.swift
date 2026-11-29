@@ -231,7 +231,7 @@ final class DisplayArrangementTests: XCTestCase {
                                                "arrange.saved","arrange.p.above","arrange.p.right","arrange.other","arrange.sep","arrange.save","arrange.manage"])
         let first=sub.children.first{ $0.id=="arrange.p.above" }!
         XCTAssertTrue(first.checked); XCTAssertEqual(first.shortcutText,"⌃⌥⌘1")
-        XCTAssertEqual(items.firstIndex{ $0.id=="arrangement" }!+1,items.firstIndex{ $0.id=="sep1" }!)
+        XCTAssertEqual(items.firstIndex{ $0.id=="hdr.screen" }!+1,items.firstIndex{ $0.id=="arrangement" }!)
         // Busy (a confirmation is open): everything disabled with the reason.
         let busy=ArrangementMenu.build(presets:[above,right],live:live,busy:"正在确认上一次切换",hotkeysEnabled:false)!
         XCTAssertNil(busy.entries[0].hotkey)

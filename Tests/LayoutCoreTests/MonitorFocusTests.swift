@@ -63,7 +63,7 @@ final class MonitorFocusTests: XCTestCase {
         var s=MenuState(); s.monitorName="Desk"; s.savedAt=Date(); s.windowCount=3
         let items=StatusMenuModel.build(s)
         XCTAssertFalse(items.contains{ $0.id=="monitorFocus" })
-        XCTAssertEqual(items[0].title,StatusMenuModel.statusLine(s))
+        XCTAssertEqual(items[0].id,"hdr.layout"); XCTAssertEqual(items[1].title,StatusMenuModel.statusLine(s))
         var none=MenuState(); none.monitorName=nil
         let noItems=StatusMenuModel.build(none)
         XCTAssertEqual(noItems.first{ $0.id=="save" }?.reason,"未连接外接屏")
@@ -72,8 +72,8 @@ final class MonitorFocusTests: XCTestCase {
         var s=MenuState(); s.monitorName="Left"
         s.monitorFocus=MonitorFocusMenu(entries:[.init(name:"Left",active:true),.init(name:"Right",active:false),.init(name:"Twin",active:false,blocked:"x")])
         let items=StatusMenuModel.build(s)
-        XCTAssertTrue(items[0].title.hasPrefix("已连接 3 块外接屏 · Left"))
-        let menu=items[1]
+        XCTAssertTrue(items[1].title.hasPrefix("已连接 3 块外接屏 · Left"))
+        let menu=items[2]
         XCTAssertEqual(menu.id,"monitorFocus")
         XCTAssertEqual(menu.children.map(\.id),["monitorFocus-0","monitorFocus-1","monitorFocus-2"])
         XCTAssertEqual(menu.children.map(\.checked),[true,false,false])
@@ -81,7 +81,7 @@ final class MonitorFocusTests: XCTestCase {
         XCTAssertFalse(menu.children.contains{ $0.id.contains(".") })
         var twins=s; twins.monitorName=nil
         let t=StatusMenuModel.build(twins)
-        XCTAssertEqual(t[0].title,"已连接 3 块外接屏")
+        XCTAssertEqual(t[1].title,"已连接 3 块外接屏")
         XCTAssertEqual(t.first{ $0.id=="save" }?.reason,"同型号的屏这一版还不能分别保存布局")
     }
 }

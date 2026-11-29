@@ -103,8 +103,8 @@ final class InputMenuTests: XCTestCase {
         XCTAssertFalse(StatusMenuModel.build(s).contains{ $0.id == "input" })
         s.inputMenu=InputMenu(displays:[.init(id:1,name:"A",blocked:nil,sources:InputSourceCatalog.defaults)])
         let items=StatusMenuModel.build(s)
-        let i=items.firstIndex{ $0.id == "input" }, sep=items.firstIndex{ $0.id == "sep1" }
-        XCTAssertNotNil(i); XCTAssertNotNil(sep); XCTAssertLessThan(i!,sep!)
+        let i=items.firstIndex{ $0.id == "input" }, hdr=items.firstIndex{ $0.id == "hdr.screen" }, mode=items.firstIndex{ $0.id == "mode" }
+        XCTAssertNotNil(i); XCTAssertNotNil(hdr); XCTAssertLessThan(hdr!,i!); XCTAssertLessThan(i!,mode!)
     }
 }
 

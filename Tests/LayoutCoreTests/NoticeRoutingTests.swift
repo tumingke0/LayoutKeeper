@@ -55,8 +55,8 @@ final class NoticeRoutingTests: XCTestCase {
         XCTAssertFalse(StatusMenuModel.build(s).contains{ $0.id == "notice" })
         s.pendingNotice="没有自动恢复"; s.pendingNoticeDetail="这块屏幕尚未保存布局"
         let items=StatusMenuModel.build(s)
-        XCTAssertEqual(items[0].id,"status"); XCTAssertEqual(items[1].id,"notice")
-        XCTAssertEqual(items[1].title,"没有自动恢复"); XCTAssertEqual(items[1].reason,"这块屏幕尚未保存布局"); XCTAssertTrue(items[1].enabled)
+        XCTAssertEqual(items[1].id,"status"); XCTAssertEqual(items[2].id,"notice")
+        XCTAssertEqual(items[2].title,"没有自动恢复"); XCTAssertEqual(items[2].reason,"这块屏幕尚未保存布局"); XCTAssertTrue(items[2].enabled)
     }
 }
 

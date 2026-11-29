@@ -5,18 +5,43 @@ import SwiftUI
 import LayoutCore
 import MacAdapters
 
-enum SettingsTab: String, CaseIterable { case general, displays, scenes, diagnostics }
+enum SettingsTab: String, CaseIterable, Identifiable {
+    case general, displays, scenes, diagnostics
+    var id: String { rawValue }
+    var title: String {
+        switch self { case .general: lk("通用"); case .displays: lk("显示器"); case .scenes: lk("场景"); case .diagnostics: lk("诊断") }
+    }
+    var symbol: String {
+        switch self { case .general: "gearshape"; case .displays: "sun.max"; case .scenes: "play.rectangle.on.rectangle"; case .diagnostics: "stethoscope" }
+    }
+}
 
+/// Settings window: a sidebar on the left (通用 / 显示器 / 场景 / 诊断), the chosen page on the right.
 struct SettingsView: View {
     @ObservedObject var model: Model
+    static let sidebarWidth: CGFloat=180
+    static let size=CGSize(width:840,height:620)
     var body: some View {
-        TabView(selection:$model.settingsTab) {
-            GeneralSettings(model:model).tabItem { Label(lk("通用"),systemImage:"gearshape") }.tag(SettingsTab.general)
-            DisplaySettings(control:model.displayControl,model:model).tabItem { Label(lk("显示器"),systemImage:"sun.max") }.tag(SettingsTab.displays)
-            SceneSettings(model:model,controller:model.scenes).tabItem { Label(lk("场景"),systemImage:"play.rectangle.on.rectangle") }.tag(SettingsTab.scenes)
-            DiagnosticsSettings(model:model).tabItem { Label(lk("诊断"),systemImage:"stethoscope") }.tag(SettingsTab.diagnostics)
+        HStack(spacing:0) {
+            List(selection:Binding<SettingsTab?>(get:{ model.settingsTab },set:{ if let t=$0 { model.settingsTab=t } })) {
+                ForEach(SettingsTab.allCases) { tab in
+                    Label(tab.title,systemImage:tab.symbol).tag(tab)
+                }
+            }
+            .listStyle(.sidebar)
+            .frame(width:Self.sidebarWidth)
+            Divider()
+            page.frame(maxWidth:.infinity,maxHeight:.infinity)
         }
-        .frame(width:660,height:620)
+        .frame(width:Self.size.width,height:Self.size.height)
+    }
+    @ViewBuilder var page: some View {
+        switch model.settingsTab {
+        case .general: GeneralSettings(model:model)
+        case .displays: DisplaySettings(control:model.displayControl,model:model)
+        case .scenes: SceneSettings(model:model,controller:model.scenes)
+        case .diagnostics: DiagnosticsSettings(model:model)
+        }
     }
 }
 

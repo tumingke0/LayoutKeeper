@@ -582,7 +582,7 @@ struct DisplayMenuSection: View {
     }
     var body: some View {
         VStack(alignment:.leading,spacing:0) {
-            Text(lk("显示器")).font(.system(size:12,weight:.semibold)).foregroundStyle(.secondary).padding(.horizontal,14).padding(.top,4).padding(.bottom,2)
+            // The 「显示器」 group title is a native section header added above this view (main.swift).
             if control.displays.isEmpty {
                 Text(lk("正在读取显示器…")).font(.system(size:12)).foregroundStyle(.secondary).padding(.horizontal,14).padding(.vertical,6)
             }

@@ -10,6 +10,7 @@ enum StatusMenuBuilder {
         items.map { model in
             switch model.kind {
             case .separator: return NSMenuItem.separator()
+            case .header: return NSMenuItem.sectionHeader(title:model.title)
             case .status:
                 let item=NSMenuItem(title:model.title,action:nil,keyEquivalent:"")
                 item.isEnabled=false

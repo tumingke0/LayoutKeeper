@@ -317,7 +317,7 @@ struct MenuReplica: View {
         for item in items { if item.id==id { break }; y+=height(item) }
         return y-5
     }
-    private func height(_ item: MenuItemModel) -> CGFloat { item.kind == .separator ? 11 : (item.reason != nil ? 38 : 24) }
+    private func height(_ item: MenuItemModel) -> CGFloat { item.kind == .separator ? 11 : (item.kind == .header ? 20 : (item.reason != nil ? 38 : 24)) }
     private func column(_ list: [MenuItemModel],width: CGFloat) -> some View {
         VStack(alignment:.leading,spacing:0) {
             ForEach(list) { item in row(item).frame(height:height(item)) }
@@ -330,6 +330,7 @@ struct MenuReplica: View {
     @ViewBuilder private func row(_ item: MenuItemModel) -> some View {
         switch item.kind {
         case .separator: Divider().padding(.horizontal,8)
+        case .header: Text(item.title).font(.system(size:11,weight:.semibold)).foregroundStyle(.secondary).padding(.horizontal,10).frame(maxWidth:.infinity,alignment:.leading)
         case .status: Text(item.title).font(.system(size:12)).foregroundStyle(.secondary).padding(.horizontal,10).frame(maxWidth:.infinity,alignment:.leading)
         default:
             let highlighted=item.id==expand
