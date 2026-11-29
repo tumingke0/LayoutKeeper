@@ -9,7 +9,7 @@
 <p align="center"><img src="docs/images/main-window.png" width="720" alt="Cửa sổ chính: bố cục dùng chung, bố cục có tên và lịch sử"></p>
 
 <p align="center">
-  <img src="docs/images/menu.png" width="300" alt="Thanh menu: thanh trượt độ sáng, âm lượng, lưu và khôi phục">
+  <img src="docs/images/menu.png" width="300" alt="Thanh menu: thanh trượt độ sáng và các mục chia theo nhóm">
   <img src="docs/images/brightness-hud.png" width="520" alt="Chỉ báo độ sáng ở phía trên màn hình">
 </p>
 
@@ -45,8 +45,8 @@ LayoutKeeper nằm trên thanh menu và ghi nhớ vị trí từng cửa sổ tr
 - **Tự động cập nhật** qua Sparkle. Bản cập nhật được kiểm tra chữ ký và giữ nguyên quyền Trợ năng.
 
 <p align="center">
-  <img src="docs/images/settings-general.png" width="440" alt="Cài đặt: chế độ bố cục dùng chung và quản lý màn hình nền">
-  <img src="docs/images/settings-display.png" width="440" alt="Cài đặt: màn hình, phím độ sáng và âm lượng">
+  <img src="docs/images/settings-layout.png" width="440" alt="Cài đặt: trang Bố cục, chế độ bố cục dùng chung và quản lý màn hình nền">
+  <img src="docs/images/settings-display.png" width="440" alt="Cài đặt: trang Màn hình, sắp xếp màn hình và độ phân giải">
 </p>
 
 <p align="center">

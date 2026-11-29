@@ -9,7 +9,7 @@
 <p align="center"><img src="docs/images/main-window.png" width="720" alt="Main window: shared layout, named layouts and version history"></p>
 
 <p align="center">
-  <img src="docs/images/menu.png" width="300" alt="Menu bar: brightness and volume sliders, save and restore">
+  <img src="docs/images/menu.png" width="300" alt="Menu bar: brightness sliders and grouped items (layout, tidy, screen, other)">
   <img src="docs/images/brightness-hud.png" width="520" alt="Brightness indicator at the top of the screen">
 </p>
 
@@ -45,8 +45,8 @@ LayoutKeeper lives in the menu bar. It remembers where each window was on your e
 - **Automatic updates** via Sparkle. Updates are signed and keep your Accessibility permission.
 
 <p align="center">
-  <img src="docs/images/settings-general.png" width="440" alt="Settings: shared layout mode and desktop management">
-  <img src="docs/images/settings-display.png" width="440" alt="Settings: displays, brightness and volume keys">
+  <img src="docs/images/settings-layout.png" width="440" alt="Settings: Layout page, shared layout mode and desktop management">
+  <img src="docs/images/settings-display.png" width="440" alt="Settings: Displays page, display arrangement and resolution">
 </p>
 
 <p align="center">

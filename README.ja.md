@@ -9,7 +9,7 @@
 <p align="center"><img src="docs/images/main-window.png" width="720" alt="メインウインドウ：共通レイアウト、名前付きレイアウト、履歴"></p>
 
 <p align="center">
-  <img src="docs/images/menu.png" width="300" alt="メニューバー：輝度・音量スライダー、保存と復元">
+  <img src="docs/images/menu.png" width="300" alt="メニューバー：輝度スライダーとグループ分けした項目">
   <img src="docs/images/brightness-hud.png" width="520" alt="画面上部の輝度表示">
 </p>
 
@@ -45,8 +45,8 @@ LayoutKeeper はメニューバーに常駐し、外部モニター上の各ウ�
 - **自動アップデート**（Sparkle）：アップデートは署名で検証され、アクセシビリティの許可もそのまま残ります。
 
 <p align="center">
-  <img src="docs/images/settings-general.png" width="440" alt="設定：共通レイアウトモードとデスクトップ管理">
-  <img src="docs/images/settings-display.png" width="440" alt="設定：ディスプレイ、輝度・音量キー">
+  <img src="docs/images/settings-layout.png" width="440" alt="設定：レイアウトのページ、共通レイアウトモードとデスクトップ管理">
+  <img src="docs/images/settings-display.png" width="440" alt="設定：ディスプレイのページ、ディスプレイ配置と解像度">
 </p>
 
 <p align="center">

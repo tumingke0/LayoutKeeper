@@ -15,7 +15,8 @@ final class SnapshotWindow: NSWindow {
 }
 
 enum UISnapshots {
-    static let monitor=MonitorIdentity(vendor:4268,model:53378,serial:1,name:"DELL SE2416H")
+    /// Sample monitor for screenshots (a made-up serial; not anyone's real monitor).
+    static let monitor=MonitorIdentity(vendor:4268,model:41234,serial:1,name:"DELL U2723QE")
     static func saved(_ bundle: String,_ title: String,slot: Int,_ f: Rect) -> SavedWindow {
         SavedWindow(selector:WindowSelector(bundleID:bundle,title:title),displayRole:.external,desktopLabel:lk("组%@", "\(slot)"),normalizedFrame:f,desktopIndex:slot)
     }
@@ -112,18 +113,34 @@ enum UISnapshots {
         m.quickPlan=try? QuickRestorePlanner.plan(record:record,monitor:monitor,displayToken:"ext",snapshot:s,allowCrossSpace:true)
     }
     @discardableResult static func render<V: View>(_ view: V,to url: URL,dark: Bool = false) -> Bool {
-        let hosting=NSHostingView(rootView:view.background(Color(nsColor:.windowBackgroundColor)))
+        let hosting=NSHostingView(rootView:view.background(Color(nsColor:.windowBackgroundColor)).environment(\.controlActiveState,.key))
         let size=hosting.fittingSize
         let window=SnapshotWindow(contentRect:NSRect(origin:.zero,size:size),styleMask:[.borderless],backing:.buffered,defer:false)
         window.appearance=NSAppearance(named:dark ? .darkAqua : .aqua)
         window.contentView=hosting; hosting.frame=NSRect(origin:.zero,size:size)
         hosting.layoutSubtreeIfNeeded()
-        RunLoop.current.run(until:Date(timeIntervalSinceNow:0.4))
+        RunLoop.current.run(until:Date(timeIntervalSinceNow:0.2))
+        // A sidebar list draws its selection in the accent colour only while it has focus (as in the real settings window).
+        if let list=firstTable(in:hosting) {
+            window.makeFirstResponder(list)
+            list.enumerateAvailableRowViews { row,_ in row.isEmphasized=true }
+            list.needsDisplay=true
+        }
+        RunLoop.current.run(until:Date(timeIntervalSinceNow:0.2))
+        if let list=firstTable(in:hosting) {
+            if window.firstResponder !== list { window.makeFirstResponder(list) }
+            list.enumerateAvailableRowViews { row,_ in row.isEmphasized=true; row.needsDisplay=true }
+        }
         hosting.layoutSubtreeIfNeeded()
         guard let rep=hosting.bitmapImageRepForCachingDisplay(in:hosting.bounds) else { return false }
         hosting.cacheDisplay(in:hosting.bounds,to:rep)
         guard let png=rep.representation(using:.png,properties:[:]) else { return false }
         do { try png.write(to:url); print("wrote \(url.path) \(Int(size.width))x\(Int(size.height))"); return true } catch { return false }
+    }
+    static func firstTable(in view: NSView) -> NSTableView? {
+        if let t=view as? NSTableView { return t }
+        for sub in view.subviews { if let t=firstTable(in:sub) { return t } }
+        return nil
     }
     /// A live snapshot where every saved window already sits where it was saved (→ "matches").
     static func matchingSnapshot(_ record: MonitorLayoutRecord) -> Snapshot {
@@ -212,6 +229,12 @@ enum UISnapshots {
         shot("06-menu.png",MenuReplica(items:StatusMenuModel.build(menuModel.menuState(optionHeld:false)),expand:"mode"))
         shot("06b-menu-switch-layouts.png",MenuReplica(items:StatusMenuModel.build(menuModel.menuState(optionHeld:false)),expand:"layouts"))
         shot("07-menu-option.png",MenuReplica(items:StatusMenuModel.build(menuModel.menuState(optionHeld:true))))
+        // README: the whole menu, displays group on top (sample displays, nothing is read).
+        var readme=menuModel.menuState(optionHeld:false)
+        readme.autoTile=AutoTileMenu(screens:[.init(name:monitor.name,on:true),.init(name:lk("内置屏"),on:false)],paused:false)
+        let rows=[BrightnessMenuMock.DisplayRow(name:lk("内建显示屏"),badge:lk("内建"),badgeTone:.neutral,brightness:0.42,volume:nil,note:nil),
+                  BrightnessMenuMock.DisplayRow(name:monitor.name,badge:"DDC",badgeTone:.success,brightness:0.38,volume:nil,note:nil)]
+        shot("42-readme-menu.png",MenuReplica(items:StatusMenuModel.build(readme),top:AnyView(MenuDisplaysReplica(rows:rows,sync:true))))
         let noScreen=sampleModel(record:nil,undo:false); noScreen.externalMonitors=[]
         shot("08-menu-no-screen.png",MenuReplica(items:StatusMenuModel.build(noScreen.menuState(optionHeld:false))))
 
@@ -306,9 +329,11 @@ enum UISnapshots {
 struct MenuReplica: View {
     let items: [MenuItemModel]
     var expand: String?=nil
+    /// Drawn above the items under a 「显示器」 group title, like the brightness section of the real menu (use without `expand`).
+    var top: AnyView?=nil
     var body: some View {
         HStack(alignment:.top,spacing:2) {
-            column(items,width:300)
+            if let top { column(items,width:330,top:top) } else { column(items,width:300) }
             if let id=expand,let item=items.first(where:{$0.id==id}) {
                 column(item.children,width:250).padding(.top,offset(of:id))
             }
@@ -320,8 +345,13 @@ struct MenuReplica: View {
         return y-5
     }
     private func height(_ item: MenuItemModel) -> CGFloat { item.kind == .separator ? 11 : (item.kind == .header ? 20 : (item.reason != nil ? 38 : 24)) }
-    private func column(_ list: [MenuItemModel],width: CGFloat) -> some View {
+    private func column(_ list: [MenuItemModel],width: CGFloat,top: AnyView? = nil) -> some View {
         VStack(alignment:.leading,spacing:0) {
+            if let top {
+                row(.header("hdr.displays",lk("显示器"))).frame(height:20)
+                top
+                Divider().padding(.horizontal,8).frame(height:11)
+            }
             ForEach(list) { item in row(item).frame(height:height(item)) }
         }
         .padding(5).frame(width:width)
@@ -350,6 +380,35 @@ struct MenuReplica: View {
             .foregroundStyle(highlighted ? Color.white : (item.enabled ? Color.primary : Color.secondary.opacity(0.7)))
             .padding(.horizontal,6).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.leading)
             .background(RoundedRectangle(cornerRadius:5).fill(highlighted ? Color.accentColor : .clear))
+        }
+    }
+}
+
+/// The brightness rows of the menu for screenshots (sample displays).
+struct MenuDisplaysReplica: View {
+    let rows: [BrightnessMenuMock.DisplayRow]
+    var sync=true
+    var body: some View {
+        let mock=BrightnessMenuMock(rows:rows)
+        VStack(alignment:.leading,spacing:0) {
+            ForEach(Array(rows.enumerated()),id:\.offset) { i,r in
+                VStack(alignment:.leading,spacing:6) {
+                    HStack(spacing:6) {
+                        Image(systemName:r.badge == lk("内建") ? "laptopcomputer" : "display").foregroundStyle(.secondary)
+                        Text(r.name).font(.system(size:13,weight:.semibold)).lineLimit(1)
+                        Pill(text:r.badge,tone:r.badgeTone)
+                        Spacer()
+                    }
+                    mock.slider("sun.min","sun.max",r.brightness)
+                }.padding(.horizontal,10).padding(.vertical,6)
+                if i<rows.count-1 { Divider().padding(.horizontal,10) }
+            }
+            Divider().padding(.horizontal,10)
+            HStack(spacing:6) {
+                Image(systemName:sync ? "checkmark.square.fill" : "square").foregroundStyle(sync ? Color.accentColor : .secondary)
+                Text(lk("外接屏亮度跟随内建屏幕自动变化")).font(.system(size:12))
+                Spacer(minLength:0)
+            }.padding(.horizontal,10).padding(.vertical,6)
         }
     }
 }
