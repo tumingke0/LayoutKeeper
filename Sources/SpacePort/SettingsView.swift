@@ -5,18 +5,7 @@ import SwiftUI
 import LayoutCore
 import MacAdapters
 
-enum SettingsTab: String, CaseIterable, Identifiable {
-    case general, displays, scenes, diagnostics
-    var id: String { rawValue }
-    var title: String {
-        switch self { case .general: lk("通用"); case .displays: lk("显示器"); case .scenes: lk("场景"); case .diagnostics: lk("诊断") }
-    }
-    var symbol: String {
-        switch self { case .general: "gearshape"; case .displays: "sun.max"; case .scenes: "play.rectangle.on.rectangle"; case .diagnostics: "stethoscope" }
-    }
-}
-
-/// Settings window: a sidebar on the left (通用 / 显示器 / 场景 / 诊断), the chosen page on the right.
+/// Settings window: a sidebar on the left (通用 / 布局 / 显示器 / 场景 / 诊断), the chosen page on the right.
 struct SettingsView: View {
     @ObservedObject var model: Model
     static let sidebarWidth: CGFloat=180
@@ -38,6 +27,7 @@ struct SettingsView: View {
     @ViewBuilder var page: some View {
         switch model.settingsTab {
         case .general: GeneralSettings(model:model)
+        case .layout: GeneralSettings(model:model,tab:.layout)
         case .displays: DisplaySettings(control:model.displayControl,model:model)
         case .scenes: SceneSettings(model:model,controller:model.scenes)
         case .diagnostics: DiagnosticsSettings(model:model)
@@ -45,8 +35,10 @@ struct SettingsView: View {
     }
 }
 
+/// The 通用 and 布局 pages: grouped forms built from `SettingsTab.sections`.
 struct GeneralSettings: View {
     @ObservedObject var model: Model
+    var tab=SettingsTab.general
     @State private var loginStatus=LoginItem.status
     var version: String {
         let v=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? lk("开发版本")
@@ -56,6 +48,14 @@ struct GeneralSettings: View {
     @State private var language=AppLanguage.current
     var body: some View {
         Form {
+            ForEach(tab.sections,id:\.self) { section($0) }
+        }.formStyle(.grouped)
+        .onAppear { loginStatus=LoginItem.status }
+    }
+    /// Each group exactly as it was on the old single 通用 page; `SettingsTab.sections` decides where it shows.
+    @ViewBuilder func section(_ s: SettingsSection) -> some View {
+        switch s {
+        case .language:
             Section(lk("语言")) {
                 Picker(lk("语言"),selection:$language) {
                     Text(lk("跟随系统")).tag(AppLanguage.system)
@@ -71,6 +71,7 @@ struct GeneralSettings: View {
                     }
                 }
             }
+        case .layoutMode:
             Section(lk("布局模式")) {
                 Picker(lk("布局模式"),selection:$model.layoutMode) { ForEach(LayoutMode.allCases,id:\.self) { Text($0.title).tag($0) } }
                     .pickerStyle(.radioGroup)
@@ -83,6 +84,7 @@ struct GeneralSettings: View {
                         .font(.caption).foregroundStyle(Tone.warning.color).fixedSize(horizontal:false,vertical:true)
                 }
             }
+        case .spaceManagement:
             if model.layoutMode == .sharedExternal {
                 Section(lk("桌面管理")) {
                     Toggle(lk("接上外接屏时自动补齐缺少的桌面"),isOn:$model.autoAddSpaces)
@@ -91,6 +93,7 @@ struct GeneralSettings: View {
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 }
             }
+        case .reconnect:
             Section(lk("接上屏幕时")) {
                 Picker(lk("默认"),selection:$model.autoRestoreMode) { ForEach(AutoRestoreMode.allCases,id:\.self) { Text($0.title).tag($0) } }
                 Text(model.autoRestoreMode == .auto ? lk("屏幕稳定、窗口停止移动后自动恢复能唯一确认的窗口；需要确认或在另一块屏幕上的窗口不会动。右上角提示可撤销。")
@@ -111,8 +114,11 @@ struct GeneralSettings: View {
                     }
                 }
             }
+        case .relaunch:
             RelaunchSettingsSection(controller:model.relaunch)
+        case .autoTile:
             AutoTileSettingsSection(controller:model.autoTile)
+        case .keepAwake:
             Section(lk("防休眠")) {
                 Picker(lk("模式"),selection:$model.keepAwakeMode) { ForEach(KeepAwakeMode.allCases,id:\.self) { Text($0.title).tag($0) } }
                 Text(model.keepAwakeMode.subtitle)
@@ -126,6 +132,7 @@ struct GeneralSettings: View {
                     }
                 }
             }
+        case .keyboardClean:
             Section(lk("清理键盘")) {
                 Picker(lk("锁定时长"),selection:$model.keyboardCleanSettings.duration) {
                     ForEach(KeyboardCleanDuration.allCases,id:\.self) { Text($0.title).tag($0) }
@@ -134,6 +141,7 @@ struct GeneralSettings: View {
                 Text(lk("打开后光标还能动，但点不了「完成」，用 Esc 长按或等倒计时解锁。"))
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             }
+        case .notifications:
             Section(lk("通知")) {
                 Text(lk("结果和提示用 macOS 通知显示：点一下打开 LayoutKeeper，向右划掉即可关闭。"))
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
@@ -147,6 +155,7 @@ struct GeneralSettings: View {
                     }
                 }
             }
+        case .hotkeys:
             Section(lk("全局快捷键")) {
                 Toggle(lk("启用全局快捷键"),isOn:$model.hotkeySettings.enabled)
                 ForEach(HotkeyAction.allCases,id:\.self) { action in HotkeyRow(model:model,action:action) }
@@ -156,6 +165,7 @@ struct GeneralSettings: View {
                     Button(lk("恢复默认")) { model.hotkeySettings = .defaults }.controlSize(.small).disabled(model.hotkeySettings == .defaults)
                 }
             }
+        case .launch:
             Section(lk("启动")) {
                 Toggle(lk("登录 Mac 时打开 LayoutKeeper"),isOn:Binding(get:{ loginStatus.isOn },set:{ loginStatus=LoginItem.set($0) }))
                 if let message=loginStatus.message {
@@ -167,6 +177,7 @@ struct GeneralSettings: View {
                 }
                 Button(lk("重新打开使用引导…")) { model.openOnboarding?() }
             }
+        case .crossSpace:
             Section(lk("跨桌面恢复")) {
                 LabeledContent(lk("状态")) {
                     Label(model.crossSpaceSupport.enabled ? (model.crossSpaceSupport.isUntested ? lk("可用 · 未自检") : lk("可用")) : lk("不可用"),
@@ -176,6 +187,7 @@ struct GeneralSettings: View {
                 Text(model.crossSpaceSupport.detail).font(.caption).foregroundStyle(.secondary)
                 if model.crossSpaceSupport.isUntested { Button(lk("去运行一键自检")) { model.settingsTab = .diagnostics } }
             }
+        case .permissions:
             Section(lk("权限")) {
                 LabeledContent(lk("辅助功能")) {
                     Label(model.trusted ? lk("已授权") : lk("未授权"),systemImage:model.trusted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
@@ -184,6 +196,7 @@ struct GeneralSettings: View {
                 if !model.trusted { Button(lk("打开系统设置")) { model.openControlSettings() } }
                 Text(lk("只在你点击引导里的“打开系统设置”时才会弹出系统授权提示；这里只打开设置，不弹提示。")).font(.caption).foregroundStyle(.secondary)
             }
+        case .updates:
             Section(lk("更新")) {
                 Toggle(lk("自动检查更新"),isOn:$model.autoCheckUpdates)
                 HStack {
@@ -192,6 +205,7 @@ struct GeneralSettings: View {
                     Button(lk("立即检查…")) { model.updater?.checkForUpdates() }.disabled(model.updater == nil && !RenderMode.snapshot)
                 }
             }
+        case .about:
             Section(lk("关于")) {
                 LabeledContent(lk("版本"),value:version)
                 LabeledContent(lk("系统"),value:"macOS \(model.systemBuildText)")
@@ -208,8 +222,7 @@ struct GeneralSettings: View {
                 LabeledContent(lk("数据文件夹"),value:"~/Library/Application Support/LayoutKeeper")
                 Text(AppMigration.statusText).font(.caption).foregroundStyle(.secondary)
             }
-        }.formStyle(.grouped)
-        .onAppear { loginStatus=LoginItem.status }
+        }
     }
 }
 

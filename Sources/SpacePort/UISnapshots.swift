@@ -271,14 +271,16 @@ enum UISnapshots {
         // 0.6.2: 布局模式 and the closable notices.
         let shared=sampleModel(record:record)
         shared.layoutMode = .sharedExternal; MonitorRecognition.layoutMode = .perMonitor
-        shared.settingsTab = .general
+        shared.settingsTab = .layout
         shot("25-settings-layout-mode-shared.png",SettingsView(model:shared))
         shared.snapshotSeparateSpacesOff=true
         shot("26-settings-layout-mode-hint.png",SettingsView(model:shared))
-        let perMonitor=sampleModel(record:record); perMonitor.settingsTab = .general
+        let perMonitor=sampleModel(record:record); perMonitor.settingsTab = .layout
         shot("27-settings-layout-mode-per-monitor.png",SettingsView(model:perMonitor))
-        // Whole General tab in one tall image (language at the top, About with the install location at the bottom).
-        shot("33-settings-general-full.png",GeneralSettings(model:perMonitor).frame(width:640,height:1900))
+        // Whole 通用 page in one tall image (language at the top, About with the install location at the bottom).
+        shot("33-settings-general-full.png",GeneralSettings(model:perMonitor).frame(width:640,height:1500))
+        // Whole 布局 page in one tall image.
+        shot("34-settings-layout-full.png",GeneralSettings(model:perMonitor,tab:.layout).frame(width:640,height:1000))
         // First-run guide (sample models; nothing is requested from the system).
         let fresh=sampleModel(record:nil,trusted:false,undo:false)
         let step1=OnboardingController(model:fresh,reason:.firstRun)

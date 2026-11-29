@@ -478,7 +478,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowD
         case "undoTidy": if debounce(id) { model.tidy.undo() }
         case "autoTileSwap": if debounce(id) { model.autoTile.swapWithNext() }
         case "autoTilePromote": if debounce(id) { model.autoTile.promote() }
-        case AutoTileMenu.settingsID: showSettings(.general)
+        case AutoTileMenu.settingsID: showSettings(.layout)
         case let t where t.hasPrefix("autoTile-"): if debounce(t) { model.autoTile.menuAction(t) }
         case SceneMenu.undoID: if debounce(id) { model.scenes.undoLast() }
         case SceneMenu.manageID: showSettings(.scenes)
