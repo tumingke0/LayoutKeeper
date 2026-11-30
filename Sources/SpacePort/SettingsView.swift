@@ -91,6 +91,10 @@ struct GeneralSettings: View {
                     // 0.6.8: 「拔掉外接屏后自动删掉空桌面」 is hidden and forced off (AutoSpaces.removeAvailable).
                     Text(lk("通过调度中心自动完成，操作时会闪一下。有全屏 App 或任何一步不对时会停下，改为提示你手动处理。"))
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                    // 0.6.19: what to do with the empty desktops another monitor left on the built-in display.
+                    Picker(lk("多出的空桌面"),selection:$model.leftoverCleanup) { ForEach(LeftoverCleanup.allCases,id:\.self) { Text($0.title).tag($0) } }
+                    Text(lk("另一块屏留在内置屏上的空桌面。接上屏幕并恢复后处理，有窗口的不删。"))
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 }
             }
         case .reconnect:

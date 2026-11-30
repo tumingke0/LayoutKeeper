@@ -148,4 +148,66 @@ final class LeftoverSpacesTests: XCTestCase {
         XCTAssertEqual(LeftoverSpaces.blockedText(two),"第 5、6 个桌面还有 A、B，移走后可删除")
         XCTAssertEqual(LeftoverSpaces.blockedText([LeftoverSpaces.Blocker(position:5,apps:[],tokens:[])]),"第 5 个桌面还有 窗口，移走后可删除")
     }
+
+    // MARK: 0.6.19 「多出的空桌面」 先问我 / 自动删除
+
+    func testCleanupSettingDefaultsToAsk() {
+        XCTAssertEqual(LeftoverCleanup.defaultValue,.ask)
+        XCTAssertEqual(LeftoverCleanup.stored(nil),.ask)
+        XCTAssertEqual(LeftoverCleanup.stored("bogus"),.ask)
+        XCTAssertEqual(LeftoverCleanup.stored("auto"),.auto)
+        XCTAssertEqual(LeftoverCleanup.allCases.map(\.title),["先问我","自动删除"])
+        XCTAssertEqual(LeftoverCleanup.preferenceKey,"leftoverCleanup")
+        // The hidden unplug-time removal stays forced off, whatever this setting says.
+        XCTAssertFalse(AutoSpaces.removeAvailable)
+        XCTAssertFalse(AutoSpaces.removeEffective(stored:true))
+    }
+    func step(_ spaces: [Space],mode: LeftoverCleanup,auto: Bool=true,switchOK: Bool=true,occ: Set<UInt64>?=[]) -> LeftoverStep {
+        let r=LeftoverSpaces.plan(officeBatch(),spaces:spaces,builtInToken:B,externalToken:HOME,occupied:occ,minimizedUnknown:0,bootTime:boot)
+        return LeftoverSpaces.step(r,batch:officeBatch(),mode:mode,autoAllowed:auto,switchAllowed:switchOK,spaces:spaces,builtInToken:B,bootTime:boot)
+    }
+    func testAskOffersAutoRemoves() {
+        let plan=LeftoverPlan(batchID:"b1",ids:[188,165,164,163],activeBuiltIn:25)
+        XCTAssertEqual(step(homeAttached(),mode:.ask),.offer(plan))
+        XCTAssertEqual(step(homeAttached(),mode:.auto),.remove(plan))
+        // Not after an attach that restored (e.g. at launch): auto mode only offers.
+        XCTAssertEqual(step(homeAttached(),mode:.auto,auto:false),.offer(plan))
+    }
+    func testCurrentDesktopInBatchSwitchesAwayThenDeletesOrOffers() {
+        // The user stayed on 165 (one of the leftovers) after the restore: switch to 167, the last own built-in desktop.
+        let onLeftover=homeAttached(activeBuiltIn:165)
+        XCTAssertEqual(step(onLeftover,mode:.ask),.switchAway(to:167))
+        XCTAssertEqual(step(onLeftover,mode:.auto),.switchAway(to:167))
+        XCTAssertEqual(LeftoverSpaces.switchTarget(officeBatch(),spaces:onLeftover,builtInToken:B,bootTime:boot),167)
+        // After the switch the same check deletes (auto) or offers right away (ask).
+        let after=homeAttached(activeBuiltIn:167)
+        XCTAssertEqual(step(after,mode:.auto),.remove(LeftoverPlan(batchID:"b1",ids:[188,165,164,163],activeBuiltIn:167)))
+        XCTAssertEqual(step(after,mode:.ask),.offer(LeftoverPlan(batchID:"b1",ids:[188,165,164,163],activeBuiltIn:167)))
+        // Already switched once this arrival (or too long after the attach): no second switch, the usual skip.
+        XCTAssertEqual(step(onLeftover,mode:.auto,switchOK:false),.skip(.active(6)))
+    }
+    func testNonEmptyBatchIsNeverDeletedOrSwitched() {
+        // A window on one leftover desktop: nothing is deleted, even in auto mode, and the user is not switched.
+        XCTAssertEqual(step(homeAttached(),mode:.auto,occ:[164]),.skip(.hasWindows([7])))
+        XCTAssertEqual(step(homeAttached(activeBuiltIn:165),mode:.auto,occ:[164]),.skip(.hasWindows([7])))
+        XCTAssertEqual(step(homeAttached(activeBuiltIn:165),mode:.ask,occ:[163]),.skip(.hasWindows([8])))
+        // Window locations unreadable: no delete, no switch.
+        XCTAssertEqual(step(homeAttached(activeBuiltIn:165),mode:.auto,occ:nil),.skip(.occupancyUnknown))
+        // Not at the end any more (the user added a desktop after them): no delete.
+        XCTAssertEqual(step(homeAttached(extra:[sp(999,B)]),mode:.auto),.skip(.notAtEnd))
+    }
+    func testRemovedNoticeText() {
+        XCTAssertEqual(LeftoverSpaces.removedTitle(4),"已删除 4 个空桌面")
+        XCTAssertEqual(LeftoverSpaces.removedJoinedTitle(restore:"已恢复 5 个窗口",count:4),"已恢复 5 个窗口 · 已删除 4 个空桌面")
+    }
+    func testCleanupStringsHaveEnglish() {
+        let root=URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let table=NSDictionary(contentsOf:root.appendingPathComponent("Resources/en.lproj/Localizable.strings")) as? [String:String]
+        XCTAssertNotNil(table)
+        for key in ["多出的空桌面","先问我","自动删除","另一块屏留在内置屏上的空桌面。接上屏幕并恢复后处理，有窗口的不删。","已删除 %@ 个空桌面"," · 已删除 %@ 个空桌面"] {
+            XCTAssertNotNil(table?[key],"missing English for \(key)")
+            XCTAssertFalse(key.contains("——"))
+        }
+        XCTAssertEqual(table?["已删除 %@ 个空桌面"],"Removed %@ empty desktops")
+    }
 }

@@ -140,7 +140,9 @@ final class Model: ObservableObject {
         runner.openLog={ [weak self] lines in if !lines.isEmpty { self?.logRestore("mission control open: "+lines.joined(separator:" | ")) } }
         return runner
     }()
-    /// Desktops an unplugged monitor left on the built-in display (asks once, deletes only on the user's click).
+    /// 「多出的空桌面」: ask before deleting leftover desktops (default) or delete them automatically after an attach + restore.
+    @Published var leftoverCleanup=LeftoverCleanup.stored(Prefs.store?.string(forKey:LeftoverCleanup.preferenceKey)) { didSet { Prefs.store?.set(leftoverCleanup.rawValue,forKey:LeftoverCleanup.preferenceKey) } }
+    /// Desktops an unplugged monitor left on the built-in display (asks once, or deletes them when 自动删除 is chosen).
     lazy var leftoverSpaces: LeftoverSpacesController = makeLeftoverSpaces()
     /// Brightness / volume control (显示器).
     let displayControl=DisplayControl()

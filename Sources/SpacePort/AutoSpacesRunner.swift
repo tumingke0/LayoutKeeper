@@ -123,7 +123,8 @@ final class AutoSpacesRunner {
         }
     }
 
-    /// Developer test of the switch back on its own: opens Mission Control, makes `id` current on `token`, closes it.
+    /// Opens Mission Control, makes `id` current on `token`, closes it. Used to move the user off a leftover desktop
+    /// before it is deleted or offered, and by the developer test of the switch back.
     func switchTo(id: UInt64,token: String,completion: @escaping (String) -> Void) {
         guard !running else { return completion("failed (busy)") }
         running=true

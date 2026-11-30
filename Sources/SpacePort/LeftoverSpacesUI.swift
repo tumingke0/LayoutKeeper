@@ -5,8 +5,10 @@ import LayoutCore
 import MacAdapters
 
 /// Remembers the desktops an unplugged monitor left on the built-in display and, after another monitor was attached and
-/// restored, asks once whether to delete them (see `LeftoverSpaces` for the rules). Deletes only after the user clicks
-/// 删除, re-checking everything first; every skip is written to the restore log with its reason.
+/// restored, asks once whether to delete them (see `LeftoverSpaces` for the rules). With 「多出的空桌面」 set to 自动删除
+/// (`LeftoverCleanup.auto`) a whole empty batch is deleted without asking, but only after an attach session that ran the
+/// automatic restore; otherwise it deletes only after the user clicks 删除. Everything is re-checked right before
+/// deleting; every skip is written to the restore log with its reason.
 final class LeftoverSpacesController {
     struct Blocked { var log: String; var user: String }
     struct Env {
@@ -23,6 +25,8 @@ final class LeftoverSpacesController {
         var retryRestore: () -> Bool = { false }
         /// The restore result notice still showing (a prompt right after it joins it instead of replacing it).
         var recentRestoreNotice: () -> UserNotice? = { nil }
+        /// 设置 → 布局 → 「多出的空桌面」.
+        var mode: () -> LeftoverCleanup = { .ask }
     }
     static let checkDelay: TimeInterval=3
     /// 0.6.18: while a batch is held up by windows, check again this often (no retry limit) and whenever desktops or
@@ -36,6 +40,11 @@ final class LeftoverSpacesController {
     /// Never two prompts for the same batch closer than this (several attach sessions in a row).
     static let reaskGap: TimeInterval=120
     static let launchDelay: TimeInterval=10
+    /// The user is on a leftover desktop: switch them off it only this soon after the attach session ended (later it
+    /// would be a surprise), and only once per batch and arrival.
+    static let switchWindow: TimeInterval=120
+    /// After switching away, check again this soon (the switch is verified by the runner before it returns).
+    static let switchSettle: TimeInterval=0.5
 
     private let env: Env
     private(set) var store: LeftoverStore
@@ -56,6 +65,11 @@ final class LeftoverSpacesController {
     private var lastAsked=[String:Date]()
     private var reminded=Set<String>()
     private var reminderTimer: Timer?
+    /// When the attach session of the current arrival ended with an automatic restore (nil: not this arrival, e.g. launch).
+    /// Auto mode deletes and the switch away happens only then.
+    private var restoreEndedAt: Date?
+    /// Batches whose desktop the user was switched off since this display arrived.
+    private var switched=Set<String>()
 
     init(env: Env) {
         self.env=env
@@ -76,7 +90,7 @@ final class LeftoverSpacesController {
 
     /// The unplug settled (macOS has moved the desktops). `displayToken`: the monitor that just left.
     func recordUnplug(before: SpaceCensus,displayToken: String?) {
-        cancelTimer(); armed=false; clearOffer("monitor unplugged"); cancelReminder()
+        cancelTimer(); armed=false; clearOffer("monitor unplugged"); cancelReminder(); restoreEndedAt=nil
         guard let displayToken else { log("unplug not recorded: the monitor that left is unknown"); return }
         guard let builtIn=Self.displayTokens().builtIn else { log("unplug not recorded: no built-in display"); return }
         guard let spaces=try? env.spaces.spaces(displays:MacEnvironment.displays()) else { log("unplug not recorded: Spaces unreadable"); return }
@@ -103,14 +117,17 @@ final class LeftoverSpacesController {
 
     // MARK: offering
 
-    /// Called when an attach session ended (restore and any auto-add of desktops are done).
-    func scheduleCheck(reason: String) {
+    /// Called when an attach session ended (restore and any auto-add of desktops are done), and once at launch.
+    /// `restoreRan`: the session ended with an automatic restore.
+    func scheduleCheck(reason: String,restoreRan: Bool=false) {
         cancelTimer()
         let ext=Self.displayTokens().external
         // 0.6.18: every attach is a new arrival (same monitor plugged in again too): forget what was asked and checked,
         // so an unanswered batch is asked about again. Only the user's × (`dismissed`) stops that.
-        if ext != settledFor { settledFor=ext; clearOffer("another monitor") }
-        settled=[]; blockedNotified=[]; restoreRetried=[]; reminded=[]; cancelReminder()
+        let newDisplay=ext != settledFor
+        if newDisplay { settledFor=ext; clearOffer("another monitor") }
+        if restoreRan { restoreEndedAt=Date() } else if newDisplay || reason.hasPrefix("attach") { restoreEndedAt=nil }
+        settled=[]; blockedNotified=[]; restoreRetried=[]; reminded=[]; switched=[]; cancelReminder()
         guard !store.batches.isEmpty else { armed=false; return }
         armed=true
         schedule(after:Self.checkDelay,reason:reason)
@@ -142,15 +159,21 @@ final class LeftoverSpacesController {
         let open=store.batches.filter{ !settled.contains($0.id) }
         guard !open.isEmpty else { return }
         evaluating=true
-        evaluate(ignoreDismissed:false,only:nil) { [weak self] results,info,blockersFor in
+        evaluate(ignoreDismissed:false,only:nil) { [weak self] results,info,blockersFor,read in
             guard let self else { return }
             self.evaluating=false
-            guard let results else { self.logOnce("check skipped: \(info)"); return }
+            guard let results,let read else { self.logOnce("check skipped: \(info)"); return }
+            let mode=self.env.mode(), autoAllowed=self.restoreEndedAt != nil
+            let recent=self.restoreEndedAt.map{ Date().timeIntervalSince($0)<=Self.switchWindow } ?? false
             var transient=false
             for (batch,r) in results {
-                switch r {
-                case .success(let plan): self.lastLogged=""; self.ask(batch,plan,info:info); return
-                case .failure(let skip):
+                let step=LeftoverSpaces.step(r,batch:batch,mode:mode,autoAllowed:autoAllowed,switchAllowed:recent && !self.switched.contains(batch.id),
+                                             spaces:read.spaces,builtInToken:read.builtIn,bootTime:read.boot)
+                switch step {
+                case .offer(let plan): self.lastLogged=""; self.ask(batch,plan,info:info); return
+                case .remove(let plan): self.lastLogged=""; self.autoRemove(batch,plan,info:info); return
+                case .switchAway(let to): self.lastLogged=""; self.switchAway(batch,to:to,builtIn:read.builtIn,info:info); return
+                case .skip(let skip):
                     if self.offer?.batchID == batch.id { self.clearOffer("\(skip)") }
                     var line="batch \(RestoreLog.d(batch.displayToken)) not offered: \(skip) [\(info)]"
                     if case .hasWindows(let positions)=skip {
@@ -166,9 +189,11 @@ final class LeftoverSpacesController {
         }
     }
     /// Reads Spaces on main, window occupancy off main (CGWindowList + AX), then plans on main. `results` newest batch first;
-    /// nil when the displays or Spaces could not be read (`info` says why). `info` otherwise summarises what was read.
-    private func evaluate(ignoreDismissed: Bool,only: String?,_ done: @escaping ([(LeftoverBatch,Result<LeftoverPlan,LeftoverSkip>)]?,String,_ blockers: ([Int]) -> [LeftoverSpaces.Blocker]) -> Void) {
-        guard Self.displayTokens().builtIn != nil else { return done(nil,"no built-in display",{ _ in [] }) }
+    /// nil when the displays or Spaces could not be read (`info` says why). `info` otherwise summarises what was read;
+    /// `read` is what the plans were made from (nil with `results`).
+    typealias Read=(spaces: [Space],builtIn: String,boot: Double)
+    private func evaluate(ignoreDismissed: Bool,only: String?,_ done: @escaping ([(LeftoverBatch,Result<LeftoverPlan,LeftoverSkip>)]?,String,_ blockers: ([Int]) -> [LeftoverSpaces.Blocker],_ read: Read?) -> Void) {
+        guard Self.displayTokens().builtIn != nil else { return done(nil,"no built-in display",{ _ in [] },nil) }
         let backend=env.spaces
         DispatchQueue.global(qos:.userInitiated).async { [weak self] in
             let occupants=SpaceOccupancy.occupants(spaces:backend)
@@ -177,13 +202,13 @@ final class LeftoverSpacesController {
             DispatchQueue.main.async {
                 guard let self else { return }
                 let t=Self.displayTokens()
-                guard let builtIn=t.builtIn,let spaces=try? backend.spaces(displays:MacEnvironment.displays()) else { return done(nil,"Spaces unreadable",{ _ in [] }) }
+                guard let builtIn=t.builtIn,let spaces=try? backend.spaces(displays:MacEnvironment.displays()) else { return done(nil,"Spaces unreadable",{ _ in [] },nil) }
                 let boot=LeftoverSpaces.bootTime()
                 let batches=self.store.batches.reversed().filter{ only == nil ? !self.settled.contains($0.id) : $0.id == only }
                 // busyDesktops: desktops (any display) holding at least one window; the blocking ones are listed per batch.
                 let info="busyDesktops=\(occupied.map{ "\($0.count)" } ?? "unreadable") minimizedUnknown=\(minimized.map(String.init) ?? "unreadable")"
                 done(batches.map{ ($0,LeftoverSpaces.plan($0,spaces:spaces,builtInToken:builtIn,externalToken:t.external,occupied:occupied,minimizedUnknown:minimized,bootTime:boot,ignoreDismissed:ignoreDismissed)) },info,
-                     { LeftoverSpaces.blockers(positions:$0,spaces:spaces,builtInToken:builtIn,occupants:occupants ?? []) })
+                     { LeftoverSpaces.blockers(positions:$0,spaces:spaces,builtInToken:builtIn,occupants:occupants ?? []) },(spaces,builtIn,boot))
             }
         }
     }
@@ -203,6 +228,26 @@ final class LeftoverSpacesController {
         blockedNotified.insert(batch.id)
         log("told the user which desktop still has windows")
         env.notify(UserNotice(title:LeftoverSpaces.blockedText(blockers),duration:8))
+    }
+    /// The batch could be deleted, but the built-in display shows one of its desktops (the user stayed there after the
+    /// restore). Switch to a built-in desktop outside the batch first, then check at once, so the prompt can still join
+    /// the restore notice (auto mode: so the batch can be deleted). Once per batch and arrival: if the user goes back,
+    /// the usual "current desktop" skip applies.
+    private func switchAway(_ batch: LeftoverBatch,to: UInt64,builtIn: String,info: String) {
+        switched.insert(batch.id)
+        log("batch \(RestoreLog.d(batch.displayToken)) is empty but the current built-in desktop is one of it: switching to desktop \(to) first [\(info)]")
+        env.runner().switchTo(id:to,token:builtIn) { [weak self] result in
+            guard let self else { return }
+            self.log("switch away: \(result)")
+            guard self.armed else { return }
+            self.schedule(after:Self.switchSettle,reason:"after switch away")
+        }
+    }
+    /// 自动删除: delete the whole batch without asking (`confirmed` re-checks everything first).
+    private func autoRemove(_ batch: LeftoverBatch,_ plan: LeftoverPlan,info: String) {
+        settled.insert(batch.id)
+        log("auto-deleting batch \(RestoreLog.d(batch.displayToken)) desktops=\(plan.ids) [\(info)] (setting: auto)")
+        confirmed(batchID:batch.id,via:"auto",auto:true)
     }
     static func title(_ n: Int) -> String { lk("上一块屏留下了 %@ 个空桌面", "\(n)") }
     static var detail: String { lk("在内置屏上，里面没有窗口。删掉后，那块屏再接上时会自动补回。") }
@@ -288,17 +333,18 @@ final class LeftoverSpacesController {
 
     // MARK: deleting
 
-    /// The user clicked 删除. Everything is checked again; nothing is deleted when anything changed.
-    func confirmed(batchID: String,via: String,completion: ((Bool) -> Void)?=nil) {
-        log("delete clicked (\(via))")
+    /// The user clicked 删除 (or `auto`: 自动删除 chose to). Everything is checked again; nothing is deleted when anything
+    /// changed. An automatic delete that the re-check stops is only logged and checked again later, without a notice.
+    func confirmed(batchID: String,via: String,auto: Bool=false,completion: ((Bool) -> Void)?=nil) {
+        log(auto ? "delete started (auto)" : "delete clicked (\(via))")
         func fail(_ log: String,_ user: String) {
             self.log("not deleted: \(log)")
-            env.notify(UserNotice(title:lk("没有删除：%@", user),duration:6))
+            if auto { settled.remove(batchID); retryLater("auto delete stopped") } else { env.notify(UserNotice(title:lk("没有删除：%@", user),duration:6)) }
             completion?(false)
         }
         if let b=env.blocked() { return fail(b.log,b.user) }
         guard store.batches.contains(where:{ $0.id == batchID }) else { return fail("batch no longer recorded",lk("桌面已变化")) }
-        evaluate(ignoreDismissed:true,only:batchID) { [weak self] results,info,_ in
+        evaluate(ignoreDismissed:!auto,only:batchID) { [weak self] results,info,_,_ in
             guard let self else { return }
             guard let results,let (batch,r)=results.first else { return fail("re-check failed (\(info))",lk("桌面已变化")) }
             let plan: LeftoverPlan
@@ -316,7 +362,7 @@ final class LeftoverSpacesController {
                     self.log("removed \(n) of \(plan.ids.count); switch back: \(back)")
                     self.store.batches.removeAll{ $0.id == batchID }; self.persist()
                     if self.offer?.batchID == batchID { self.clearOffer("deleted") }; self.cancelReminder()
-                    self.env.notify(UserNotice(title:lk("已删除 %@ 个空桌面", "\(n)"),duration:4))
+                    self.env.notify(self.removedNotice(n,auto:auto))
                     completion?(true)
                 case .failure(let e):
                     self.log("remove failed (\(e.description.prefix(160))); switch back: \(back)")
@@ -329,6 +375,16 @@ final class LeftoverSpacesController {
                 }
             }
         }
+    }
+    /// 已删除 N 个空桌面. An automatic delete right after a restore is added to the restore notice instead of replacing it
+    /// (its 撤销 / 查看 stay).
+    private func removedNotice(_ n: Int,auto: Bool) -> UserNotice {
+        guard auto,let r=env.recentRestoreNotice() else { return UserNotice(title:LeftoverSpaces.removedTitle(n),duration:4) }
+        var notice=r
+        notice.title=LeftoverSpaces.removedJoinedTitle(restore:r.title,count:n)
+        notice.restoreResult=false
+        log("deleted notice added to the restore notice")
+        return notice
     }
 }
 
@@ -359,6 +415,7 @@ extension Model {
                 if let notice=self.restoreNotice(self.directRestore(.automatic),trigger:.automatic) { self.notify?(notice) }
                 return true
             },
-            recentRestoreNotice:{ [weak self] in self?.recentRestoreNotice() ?? nil }))
+            recentRestoreNotice:{ [weak self] in self?.recentRestoreNotice() ?? nil },
+            mode:{ [weak self] in self?.leftoverCleanup ?? .ask }))
     }
 }

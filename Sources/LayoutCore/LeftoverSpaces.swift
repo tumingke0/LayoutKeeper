@@ -7,7 +7,8 @@ import Foundation
 /// When an external monitor goes away, macOS moves its desktops to the built-in display and gives them back when the
 /// same monitor returns. With two different monitors (office / home) the other monitor's desktops stay on the built-in
 /// display, and after a shared-mode restore they are empty. LayoutKeeper remembers each such batch and, once another
-/// monitor is attached and restored, asks once whether to delete it. Nothing is deleted without the user's click.
+/// monitor is attached and restored, asks once whether to delete it (`LeftoverCleanup.ask`, the default) or, when the
+/// user chose 自动删除 (`LeftoverCleanup.auto`), deletes it without asking. Only whole, empty batches are ever deleted.
 ///
 /// A batch is deleted whole or not at all: deleting only some of a monitor's desktops would renumber the rest when that
 /// monitor returns, and the saved layout refers to desktops by position. With the whole batch gone the monitor comes back
@@ -40,6 +41,36 @@ public struct LeftoverStore: Codable, Equatable, Sendable {
     public var version=1
     public var batches: [LeftoverBatch]=[]
     public init(batches: [LeftoverBatch]=[]) { self.batches=batches }
+}
+
+/// 设置 → 布局 → 「多出的空桌面」: what to do with a deletable batch once another monitor was attached and restored.
+public enum LeftoverCleanup: String, CaseIterable, Codable, Sendable {
+    /// 先问我 (default): a notice with 删除, plus the menu item.
+    case ask
+    /// 自动删除: the whole batch is deleted without asking, then a short notice says so.
+    case auto
+    public static let preferenceKey="leftoverCleanup"
+    public static let defaultValue: LeftoverCleanup = .ask
+    /// The stored value; anything missing or unknown is `ask`.
+    public static func stored(_ raw: String?) -> LeftoverCleanup { raw.flatMap(LeftoverCleanup.init(rawValue:)) ?? defaultValue }
+    public var title: String {
+        switch self {
+        case .ask: return lk("先问我")
+        case .auto: return lk("自动删除")
+        }
+    }
+}
+
+/// What the controller does with one batch after `LeftoverSpaces.plan`.
+public enum LeftoverStep: Equatable, Sendable {
+    /// Show the 删除 notice / menu item.
+    case offer(LeftoverPlan)
+    /// Delete the whole batch now (auto mode).
+    case remove(LeftoverPlan)
+    /// The built-in display's current desktop is one of the batch and everything else allows deleting: make `to` (a
+    /// built-in desktop outside the batch) current first, then check again.
+    case switchAway(to: UInt64)
+    case skip(LeftoverSkip)
 }
 
 /// Why a batch is not offered (or not deleted). `description` is for the restore log, `userText` for a notice.
@@ -174,6 +205,29 @@ public enum LeftoverSpaces {
         let sorted=order.filter{ ids.contains($0) }
         return .success(LeftoverPlan(batchID:batch.id,ids:sorted,activeBuiltIn:builtIn.first(where:\.active)?.id))
     }
+    /// Decides what to do with a planned batch. `autoAllowed`: this check belongs to an arrival whose attach session
+    /// (restore included) has ended; otherwise auto mode only offers. `switchAllowed`: moving the user off a leftover
+    /// desktop is still welcome (shortly after the attach, at most once per batch and arrival).
+    public static func step(_ planned: Result<LeftoverPlan,LeftoverSkip>,batch: LeftoverBatch,mode: LeftoverCleanup,autoAllowed: Bool,switchAllowed: Bool,spaces: [Space],builtInToken: String,bootTime: Double) -> LeftoverStep {
+        switch planned {
+        case .success(let p): return mode == .auto && autoAllowed ? .remove(p) : .offer(p)
+        case .failure(.active(let position)):
+            // `plan` reports `active` only after every other check passed (all desktops of the batch empty, at the end).
+            guard switchAllowed,let to=switchTarget(batch,spaces:spaces,builtInToken:builtInToken,bootTime:bootTime) else { return .skip(.active(position)) }
+            return .switchAway(to:to)
+        case .failure(let skip): return .skip(skip)
+        }
+    }
+    /// The built-in desktop to switch to before deleting `batch`: the nearest one in front of the batch (the last
+    /// ordinary built-in desktop that is not part of it). nil when there is none.
+    public static func switchTarget(_ batch: LeftoverBatch,spaces: [Space],builtInToken: String,bootTime: Double) -> UInt64? {
+        let mine=Set(batch.spaces.compactMap{ resolve($0,batchBoot:batch.bootTime,in:spaces,bootTime:bootTime)?.id })
+        guard !mine.isEmpty else { return nil }
+        return spaces.last{ $0.displayToken==builtInToken && $0.kind == .ordinary && !mine.contains($0.id) }?.id
+    }
+    /// The restore result notice with the automatic delete added: "已恢复 5 个窗口 · 已删除 4 个空桌面".
+    public static func removedJoinedTitle(restore: String,count: Int) -> String { restore+lk(" · 已删除 %@ 个空桌面", "\(count)") }
+    public static func removedTitle(_ count: Int) -> String { lk("已删除 %@ 个空桌面", "\(count)") }
     /// 0.6.18: who keeps a leftover desktop busy. `position`: 1-based desktop on the built-in display (as in `hasWindows`).
     public struct Blocker: Equatable, Sendable {
         public var position: Int

@@ -67,11 +67,12 @@ final class ReconnectCoordinator {
         session.requeue(at:Date(),delay:delay)
         schedule(after:delay+0.05)
     }
-    private func close(_ id: Int,_ result: String) {
+    /// `restoreRan`: the session ended with an automatic restore (lets 自动删除 delete leftover desktops).
+    private func close(_ id: Int,_ result: String,restoreRan: Bool=false) {
         if let line=session.finish(id:id,result:result) { model.logRestore(line); model.logSession(line) }
         model.arrivalSessionClosed()
         // Restore and any auto-add are done: see whether another monitor's desktops are left on the built-in display.
-        model.leftoverSpaces.scheduleCheck(reason:"attach #\(id)")
+        model.leftoverSpaces.scheduleCheck(reason:"attach #\(id)",restoreRan:restoreRan)
     }
     private func evaluate() {
         if attemptInFlight { model.logRestore("reconnect: restore in progress, evaluating again in 1s"); schedule(after:1); return }
@@ -253,14 +254,14 @@ final class ReconnectCoordinator {
             let t=Timer(timeInterval:Self.followUpTimeout,repeats:false) { [weak self] _ in
                 guard let self,self.session.followUpArrived(id:id) else { return }
                 let notice=self.model.restoreNotice(outcome,trigger:.automatic)
-                self.endInFlight(); self.close(id,self.resultLine(outcome,notice:notice,extra:" autoSpaces=timeout"))
+                self.endInFlight(); self.close(id,self.resultLine(outcome,notice:notice,extra:" autoSpaces=timeout"),restoreRan:true)
                 if let notice { self.model.notify?(notice) }
             }
             followUpTimer=t; RunLoop.main.add(t,forMode:.common)
             return
         }
         let notice=model.restoreNotice(outcome,trigger:.automatic)
-        endInFlight(); close(id,resultLine(outcome,notice:notice))
+        endInFlight(); close(id,resultLine(outcome,notice:notice),restoreRan:true)
         if let notice { model.notify?(notice) }
     }
     private var step1=DirectRestoreOutcome()
@@ -283,7 +284,7 @@ final class ReconnectCoordinator {
         case .failure(let e): extra=" autoSpaces=failed(\(e.description.prefix(40)))"
         }
         let notice=model.restoreNotice(outcome,trigger:.automatic)
-        endInFlight(); close(id,resultLine(outcome,notice:notice,extra:extra))
+        endInFlight(); close(id,resultLine(outcome,notice:notice,extra:extra),restoreRan:true)
         if let notice { model.notify?(notice) }
     }
     /// Step totals per window (RestoreTally: the latest step decides each window); what is still left (not confident, needs confirmation, failures, error)
