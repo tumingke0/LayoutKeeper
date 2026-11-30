@@ -53,7 +53,7 @@ final class ReconnectCoordinator {
         if let t=settleTimer,t.isValid { model.logRestore("cancel: window-settle wait interrupted by a new display event; attach #\(session.open?.id ?? 0) goes back to waiting (not dropped)") }
         settleTimer?.invalidate(); settleTimer=nil
         // Busy timeout is per attempt: a display event restarts the attempt, so its busy clock starts over (AttachSession.note).
-        session.note(wake:event == .wake,at:Date(),fingerprint:fp,monitorKeyNow:keyNow)
+        session.note(wake:event == .wake,at:Date(),fingerprint:fp,monitorKeyNow:keyNow,goneAt:model.liveRecorder.goneAt)
         schedule(after:session.settleInterval+0.2)
     }
     private func schedule(after delay: TimeInterval) {
@@ -77,7 +77,8 @@ final class ReconnectCoordinator {
         if attemptInFlight { model.logRestore("reconnect: restore in progress, evaluating again in 1s"); schedule(after:1); return }
         model.refreshExternalMonitor()
         let monitor=model.singleExternalMonitor
-        var decision=session.evaluate(at:Date(),fingerprint:Self.screenFingerprint(),monitorKey:monitor.map(Self.physicalKey))
+        var decision=session.evaluate(at:Date(),fingerprint:Self.screenFingerprint(),monitorKey:monitor.map(Self.physicalKey),deskOrder:{ [model] in Self.deskOrder(model:model,monitor:monitor) })
+        if let why=session.takeStartNote() { model.logRestore("reconnect: \(why)") }
         if case .closed(_,let line)=decision { model.logRestore(line); model.logSession(line); decision=session.startOpened() }
         switch decision {
         case .wait(let until): model.logRestore(String(format:"reconnect: screens still changing, wait %.2fs more",until.timeIntervalSinceNow)); schedule(after:until.timeIntervalSinceNow+0.1)
@@ -95,6 +96,15 @@ final class ReconnectCoordinator {
             model.activateArrival(for:monitor,session:id)
             trigger(monitor,id:id)
         }
+    }
+    /// The external desktops now against the live record of this monitor (frozen at the drop, if it was seen).
+    static func deskOrder(model: Model,monitor: ConnectedMonitor?) -> DeskOrderCheck {
+        guard let monitor,let rec=model.liveRecorder.latest,rec.key==monitor.identity.key,
+              let all=try? model.spaces.spaces(displays:MacEnvironment.displays()) else { return .unknown }
+        let now=all.filter{ $0.displayToken.caseInsensitiveCompare(monitor.runtimeDisplayToken) == .orderedSame && $0.kind == .ordinary }
+        let order=DeskOrderCheck.compare(recorded:rec.desks,now:now)
+        model.logRestore("reconnect: desktop order after the drop: \(order.rawValue) record=[\(rec.desks.map{ String($0.id) }.joined(separator:","))] now=[\(now.map{ String($0.id) }.joined(separator:","))] frozen=\(rec.frozen ? "yes" : "no")")
+        return order
     }
     private func trigger(_ monitor: ConnectedMonitor,id: Int) {
         if model.busy || model.showingQuickRestore {

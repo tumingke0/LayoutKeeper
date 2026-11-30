@@ -29,8 +29,19 @@ public enum LiveRecordTrust {
         if let t=sinceWake,t<wakeGrace { return String(format:"%.0fs after wake",t) }
         return nil
     }
-    public static func assess(snapshot s: Snapshot,displayToken: String,previous: LiveLayoutRecord?,screenLocked: Bool,sinceWake: TimeInterval?) -> Verdict {
+    /// 11/30: after a screen event, how long a frozen record that no restore has used yet is protected from a scan
+    /// that has its desktops in another order (macOS handed them back reordered). Later, or with no screen event,
+    /// an order change is the user's own drag in Mission Control and is recorded.
+    public static let reorderHold: TimeInterval=30
+    /// `frozenUnused`: `previous` is the record frozen at the drop and no attach has taken it yet.
+    /// `sinceScreenEvent`: seconds since the last screen event (nil = none since launch).
+    public static func assess(snapshot s: Snapshot,displayToken: String,previous: LiveLayoutRecord?,screenLocked: Bool,sinceWake: TimeInterval?,
+                              frozenUnused: Bool = false,sinceScreenEvent: TimeInterval? = nil) -> Verdict {
         if let why=preScanSkipReason(screenLocked:screenLocked,sinceWake:sinceWake) { return .skip(why) }
+        if frozenUnused,let prev=previous,prev.frozen,let t=sinceScreenEvent,t<reorderHold {
+            let order=DeskOrderCheck.compare(recorded:prev.desks,now:s.spaces.filter{ $0.displayToken==displayToken })
+            if order.isReorder { return .skip("macOS reordered desktops (\(order.rawValue)) after the screens changed; the frozen record is kept for the restore") }
+        }
         // A real desktop session always has some window (Finder, menu-bar apps' windows, …): none at all means the
         // window server could not be read (locked, asleep, or a monitor that is not really there).
         if s.windows.isEmpty { return .skip("no window readable (screen locked, asleep, or the monitor is not really there)") }

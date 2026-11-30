@@ -47,6 +47,11 @@ final class LiveRecorder {
     /// once per change of reason).
     private var wokeAt: Date?
     private var untrustedReason: String?
+    /// 11/30: when the recorded display was last found gone (the freeze), the last screen event, and whether an
+    /// attach has taken the frozen record yet. Until it has, a scan with the desktops reordered does not replace it.
+    private(set) var goneAt: Date?
+    private var screensChangedAt: Date?
+    private var frozenUsed=false
 
     func start(model: Model) {
         self.model=model
@@ -69,6 +74,8 @@ final class LiveRecorder {
         guard CGGetOnlineDisplayList(count,&ids,&count) == .success else { return false }
         return ids.prefix(Int(count)).allSatisfy{ CGDisplayIsAsleep($0) != 0 }
     }
+    /// An attach made the frozen record of `key` its arrival record.
+    func frozenRecordTaken(key: String) { if latest?.key==key,latest?.frozen == true { frozenUsed=true } }
     func attachSessionClosed() {
         resumeAt=Date().addingTimeInterval(Self.resumeGrace)
         kick(after:Self.resumeGrace+0.5,reason:"after attach")
@@ -136,7 +143,8 @@ final class LiveRecorder {
             let onExternal=snapshot.spaces.filter{ $0.displayToken==token && $0.kind == .ordinary }
             return onExternal.contains(where:{ sp in rec.desks.contains{ $0.matches(sp) } }) ? rec : nil
         }
-        let verdict=LiveRecordTrust.assess(snapshot:snapshot,displayToken:token,previous:previousSame,screenLocked:Self.screenLocked(),sinceWake:wokeAt.map{ Date().timeIntervalSince($0) })
+        let verdict=LiveRecordTrust.assess(snapshot:snapshot,displayToken:token,previous:previousSame,screenLocked:Self.screenLocked(),sinceWake:wokeAt.map{ Date().timeIntervalSince($0) },
+                                           frozenUnused:previousSame?.frozen == true && !frozenUsed,sinceScreenEvent:screensChangedAt.map{ Date().timeIntervalSince($0) })
         reportTrustReason(verdict.reason,previous:previousSame)
         if case .skip=verdict { return }
         defer { note(scanMs:scanMs,mainMs:(CFAbsoluteTimeGetCurrent()-m0)*1000,chromeMs:chromeMs,windows:snapshot.windows.count,reason:reason) }
@@ -190,12 +198,13 @@ final class LiveRecorder {
     /// Screen configuration changed. Scans in flight are void; if the recorded display is gone, freeze the record.
     func screensChanged() {
         generation+=1
+        screensChangedAt=Date()
         guard let model,let latest,!latest.frozen else { return }
         let stillThere=MacEnvironment.displays().contains{ $0.token.caseInsensitiveCompare(latest.displayToken) == .orderedSame && $0.role == .external }
         guard !stillThere else { return }
         let now=Date()
         let frozen=latest.freezing(ceiling:Self.windowNumberCeiling(),at:now)
-        self.latest=frozen
+        self.latest=frozen; goneAt=now; frozenUsed=false
         persist(force:true)
         model.noteLiveFreeze(key:frozen.key,at:now)
         model.logRestore(String(format:"live-record: frozen at unplug key=%@ display=%@ windows=%d desks=[%@] ceiling=%@ recordAge=%.1fs",RestoreLog.key(frozen.key),RestoreLog.d(frozen.displayToken),frozen.windows.count,frozen.desks.map{ String($0.id) }.joined(separator:","),frozen.windowIDCeiling.map(String.init) ?? "-",now.timeIntervalSince(frozen.recordedAt)))
@@ -250,6 +259,7 @@ extension Model {
         let last=lastUnplugURL.flatMap{ try? Data(contentsOf:$0) }.flatMap{ try? JSONDecoder().decode(LastUnplug.self,from:$0) }
         let latest=rec.frozenAt != nil && last?.key==key && last.map{ abs($0.at.timeIntervalSince(rec.frozenAt!))<1 } == true
         arrival=ArrivalLayout(key:key,record:rec,latestUnplug:latest)
+        liveRecorder.frozenRecordTaken(key:key)
         if let a=liveRecordURL(key)?.deletingPathExtension().appendingPathExtension("arrival.json") { try? LiveRecordStore.save(rec,to:a) }
         logRestore(String(format:"attach #%d: arrival record key=%@ frozen=%@ latestUnplug=%@ windows=%d desks=[%@] age=%.0fs",id,RestoreLog.key(key),rec.frozen ? "yes" : "no",latest ? "yes" : "no",rec.windows.count,rec.desks.map{ String($0.id) }.joined(separator:","),Date().timeIntervalSince(rec.frozenAt ?? rec.recordedAt)))
     }

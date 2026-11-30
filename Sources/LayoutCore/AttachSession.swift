@@ -31,6 +31,14 @@ public struct AttachSession {
     /// When the external monitor disappeared inside the current debounce window, and the longest such gap.
     private var dropStartedAt: Date?
     private var longestDrop: TimeInterval=0
+    /// 11/30: the gap measured from when the live recorder saw the recorded display go (it can see it before the
+    /// first screen event: 13:33:19.6 gone, first event 21.3, back 22.1), kept apart from the event-only gap.
+    private var windowStartedAt: Date?
+    private var appliedGoneAt: Date?
+    private var longestGoneGap: TimeInterval=0
+    /// Why the last `.start` was decided, for the log (nil for the ordinary reasons); read once with `takeStartNote`.
+    private var lastStartNote: String?
+    public mutating func takeStartNote() -> String? { defer { lastStartNote=nil }; return lastStartNote }
     /// A gap at least this long is a real unplug/replug even when the same monitor (same display ID) comes back
     /// within the debounce window. Two same-model monitors without serial numbers can share a display ID, and a
     /// hand replug takes over a second; the 10/15 13:21 blip lasted 0.25 s.
@@ -50,28 +58,45 @@ public struct AttachSession {
     }
     public mutating func notBusy() { busySince=nil }
     /// A display event or wake. `monitorKeyNow` is the external monitor visible right now (nil if none), used to tell a blip.
-    public mutating func note(wake: Bool,at time: Date,fingerprint fp: String,monitorKeyNow: String?) {
-        if pendingSince == nil { sawDrop=false; dropStartedAt=nil; longestDrop=0 }
+    /// `goneAt`: when the live recorder found the recorded display gone (its freeze), if it did; it counts when it
+    /// belongs to this debounce window (at most `settleInterval` before its first event).
+    public mutating func note(wake: Bool,at time: Date,fingerprint fp: String,monitorKeyNow: String?,goneAt: Date? = nil) {
+        if pendingSince == nil { sawDrop=false; dropStartedAt=nil; longestDrop=0; windowStartedAt=time; goneStartedAt=nil; longestGoneGap=0 }
         busySince=nil
         pendingSince=time; fingerprint=fp
         if wake { pendingWake=true }
         if monitorKeyNow != lastSettledKey { sawDrop=true }
-        if monitorKeyNow == nil { if dropStartedAt == nil { dropStartedAt=time } }
-        else if let start=dropStartedAt { longestDrop=max(longestDrop,time.timeIntervalSince(start)); dropStartedAt=nil }
+        if let g=goneAt,g != appliedGoneAt,let w=windowStartedAt,g>=w-settleInterval,g<=time {
+            appliedGoneAt=g; sawDrop=true
+            goneStartedAt=min(goneStartedAt ?? g,g)
+        }
+        if monitorKeyNow == nil {
+            if dropStartedAt == nil { dropStartedAt=time }
+            if goneStartedAt == nil { goneStartedAt=time }
+        } else {
+            if let start=dropStartedAt { longestDrop=max(longestDrop,time.timeIntervalSince(start)); dropStartedAt=nil }
+            if let start=goneStartedAt { longestGoneGap=max(longestGoneGap,time.timeIntervalSince(start)); goneStartedAt=nil }
+        }
     }
+    private var goneStartedAt: Date?
     /// Send an open session back to waiting (cancelled, busy). The next settle restarts it.
     public mutating func requeue(at time: Date,delay: TimeInterval? = nil) {
         guard open != nil else { return }
         pendingSince=time+(delay ?? settleInterval)-settleInterval
     }
-    public mutating func evaluate(at time: Date,fingerprint current: String,monitorKey: String?) -> Decision {
+    /// `deskOrder` is asked only for a blip on the same monitor: the external desktops' order now against the
+    /// live record (frozen at the drop). macOS can hand the desktops back in another order (11/30 13:33: desks 2–5
+    /// reversed, desk 1 renumbered after a 0.8 s drop); that is a real replug and the record must be restored.
+    public mutating func evaluate(at time: Date,fingerprint current: String,monitorKey: String?,deskOrder: () -> DeskOrderCheck = { .unknown }) -> Decision {
         guard let since=pendingSince else { return .idle }
         if let fp=fingerprint,current != fp { fingerprint=current; pendingSince=time; return .wait(until:time+settleInterval) }
         fingerprint=current
         if time<since+settleInterval { return .wait(until:since+settleInterval) }
         pendingSince=nil
         let woke=pendingWake, drop=sawDrop, previous=lastSettledKey, replugged=longestDrop>=Self.realReplugGap
+        let goneGap=longestGoneGap
         pendingWake=false; sawDrop=false; dropStartedAt=nil; longestDrop=0; lastSettledKey=monitorKey
+        goneStartedAt=nil; longestGoneGap=0; windowStartedAt=nil; lastStartNote=nil
         if var o=open {
             guard let monitorKey else { open=nil; return .closed(id:o.id,line:"attach #\(o.id) result=skipped reason=unplugged-before-restore") }
             if monitorKey == o.monitorKey { let retry=o.started; o.started=true; open=o; return .start(id:o.id,monitorKey:monitorKey,retry:retry) }
@@ -83,6 +108,14 @@ public struct AttachSession {
         }
         guard let monitorKey else { return .ignored(note:"settled with no single external monitor (unplug: nothing to restore)") }
         if monitorKey != previous || woke || replugged { _=openNew(monitorKey); open!.started=true; return .start(id:open!.id,monitorKey:monitorKey,retry:false) }
+        if drop {
+            let order=deskOrder()
+            let longGone=goneGap>=Self.realReplugGap
+            if order.isReorder || (longGone && order != .same) {
+                lastStartNote=String(format:"drop of %.2fs since the display was gone, desktops %@; treated as a replug, restoring from the record",goneGap,order.rawValue)
+                _=openNew(monitorKey); open!.started=true; return .start(id:open!.id,monitorKey:monitorKey,retry:false)
+            }
+        }
         return .ignored(note:drop ? "blip ignored — screens dropped and came back within \(Int(settleInterval))s on the same monitor; not a new plug-in"
                                   : "same monitor, no wake (resolution/arrangement change); not a new plug-in")
     }
@@ -108,6 +141,31 @@ public struct AttachSession {
     public mutating func finish(id: Int,result: String) -> String? {
         guard let o=open,o.id==id else { return nil }
         open=nil; busySince=nil; return "attach #\(id) result=\(result)"
+    }
+}
+
+/// The external desktops' order now against a record's desk strip (by uuid, else ID).
+public enum DeskOrderCheck: String, Equatable {
+    /// No record or no desktops to compare.
+    case unknown
+    /// Same desktops in the same order.
+    case same
+    /// The desktops both sides have are in another order.
+    case reordered
+    /// The first desktop is another one (macOS recreated it), the rest in order.
+    case firstRenumbered = "first-renumbered"
+    /// Desktops added or removed, the ones both have still in order (a user change, not macOS reordering).
+    case changed
+    public var isReorder: Bool { self == .reordered || self == .firstRenumbered }
+    public static func compare(recorded: [DeskRef],now: [Space]) -> DeskOrderCheck {
+        let current=now.filter{ $0.kind == .ordinary }
+        guard !recorded.isEmpty,!current.isEmpty else { return .unknown }
+        // Recorded position of each current desktop that the record has, in current order.
+        let positions=current.compactMap{ sp in recorded.firstIndex{ $0.matches(sp) } }
+        if positions.count>=2,zip(positions,positions.dropFirst()).contains(where:{ $0.0>$0.1 }) { return .reordered }
+        if !recorded[0].matches(current[0]) && recorded.count>1 && positions.count>=1 { return .firstRenumbered }
+        if recorded.count==current.count && positions.count==current.count { return .same }
+        return .changed
     }
 }
 
