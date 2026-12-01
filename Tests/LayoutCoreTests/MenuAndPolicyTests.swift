@@ -326,15 +326,8 @@ final class MainWindowStateTests: XCTestCase {
         let item=items.first{ $0.id==StatusMenuModel.leftoverDeleteID }
         XCTAssertEqual(item?.title,"删除 4 个空桌面"); XCTAssertEqual(item?.enabled,true)
         XCTAssertEqual(items.firstIndex{ $0.id==StatusMenuModel.leftoverDeleteID },2)   // under 「布局」 and the status line
-        XCTAssertEqual(LeftoverSpaces.joinedTitle(restore:"已恢复 5 个窗口",count:4),"已恢复 5 个窗口 · 内置屏还有 4 个空桌面")
-    }
-
-    func testJoinedNoticeButtons() {
-        XCTAssertEqual(LeftoverSpaces.joinedActions([.undo,.view]),[.removeLeftoverSpaces,.undo,.view])
-        XCTAssertEqual(LeftoverSpaces.joinedActions([.retry,.undo,.view]),[.retry,.undo,.view,.removeLeftoverSpaces])
-        XCTAssertEqual(LeftoverSpaces.joinedActions([]),[.removeLeftoverSpaces])
-        for set in [[NoticeAction.undo,.view],[.view],[.retry,.view],[.retry,.undo,.view],[.restoreNow,.view]] {
-            XCTAssertTrue(NoticeRouting.knownActionSets.contains(LeftoverSpaces.joinedActions(set)),"\(set)")
-        }
+        // 0.6.19: the prompt is its own notice with just 删除.
+        XCTAssertEqual(LeftoverSpaces.promptTitle(4),"内置屏还有 4 个空桌面")
+        XCTAssertTrue(NoticeRouting.knownActionSets.contains([.removeLeftoverSpaces]))
     }
 }

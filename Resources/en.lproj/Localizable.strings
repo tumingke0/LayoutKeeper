@@ -1028,9 +1028,9 @@
 "同时锁住触控板和鼠标点击" = "Also block trackpad and mouse clicks";
 "打开后光标还能动，但点不了「完成」，用 Esc 长按或等倒计时解锁。" = "The pointer still moves but can't click Done. Hold Esc or wait for the timer.";
 "调度中心里的桌面不能点选" = "Desktops in Mission Control can't be clicked";
-"上一块屏留下了 %@ 个空桌面" = "%@ empty desktops left by the other display";
+"内置屏还有 %@ 个空桌面" = "%@ empty desktops on the built-in display";
 "在内置屏上，里面没有窗口。删掉后，那块屏再接上时会自动补回。" = "They're on the built-in display with no windows. They'll be added back when that display returns.";
-"删除上一块屏留下的 %@ 个空桌面？" = "Delete %@ empty desktops left by the other display?";
+"删除内置屏上多出的 %@ 个空桌面？" = "Delete %@ extra empty desktops on the built-in display?";
 "没有删除：%@" = "Not deleted: %@";
 "已删除 %@ 个空桌面" = "Removed %@ empty desktops";
 "现在不是共用模式" = "Not in shared layout mode";
@@ -1043,7 +1043,6 @@
 "窗口" = "windows";
 "删除 %@ 个空桌面" = "Delete %@ empty desktops";
 "上一块屏留在内置屏上的" = "Left on the built-in display by the other monitor";
-" · 内置屏还有 %@ 个空桌面" = " · %@ empty desktops on the built-in display";
 " · 已删除 %@ 个空桌面" = " · removed %@ empty desktops";
 "多出的空桌面" = "Extra empty desktops";
 "自动删除" = "Remove automatically";

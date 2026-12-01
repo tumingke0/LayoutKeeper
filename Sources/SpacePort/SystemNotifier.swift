@@ -24,13 +24,18 @@ struct UserNotice {
     var onDismiss: (() -> Void)?=nil
     /// Called only when the user closes the notification (the × or a swipe), not when it is replaced or expires.
     var onUserDismiss: (() -> Void)?=nil
-    /// 0.6.18: a restore result; a leftover-desktops prompt arriving right after it joins it instead of replacing it.
+    /// 0.6.18: a restore result (an automatic leftover-desktop delete right after it is added to it).
     var restoreResult=false
+    /// 0.6.19: shown next to the current notice instead of replacing it (leftover desktops: the delete prompt and its
+    /// results). Only one such notice at a time; a newer one replaces the older one. Kept in the menu as a fallback only
+    /// when no regular notice is (the 「删除 N 个空桌面」 menu item covers the prompt).
+    var separate=false
 }
 
 /// Posts `UserNotice`s through UNUserNotificationCenter. One notice at a time, like the old in-app notice: a new one
 /// replaces the previous (which is removed from Notification Center), so a stale button (e.g. Undo of an older
-/// restore) can never run. Notifications from an earlier launch have no handlers; clicking them just opens the app.
+/// restore) can never run. 0.6.19: `separate` notices (leftover desktops) have a second slot of their own with the same
+/// rule, so the delete prompt neither hides the restore result nor is hidden by it. Notifications from an earlier launch have no handlers; clicking them just opens the app.
 final class SystemNotifier: NSObject, UNUserNotificationCenterDelegate {
     /// nil without an app bundle (swift run, snapshot rendering): UNUserNotificationCenter.current() would trap there.
     private let center: UNUserNotificationCenter?
@@ -44,6 +49,9 @@ final class SystemNotifier: NSObject, UNUserNotificationCenterDelegate {
     private var registered=Set<String>()
     private var categories=Set<UNNotificationCategory>()
     private var current: (id: String,notice: UserNotice)?
+    /// The `separate` notice on screen / in Notification Center.
+    private var side: (id: String,notice: UserNotice)?
+    private var sideTimer: Timer?
     private var currentShownAt=Date.distantPast
     /// The restore result still on screen / in Notification Center, if it was shown less than `within` seconds ago.
     func recentRestoreResult(within: TimeInterval) -> UserNotice? {
@@ -86,6 +94,7 @@ final class SystemNotifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func show(_ notice: UserNotice) {
+        if notice.separate { return showSide(notice) }
         finishCurrent(removeDelivered:true)
         let id=UUID().uuidString
         current=(id,notice); currentShownAt=Date()
@@ -97,6 +106,46 @@ final class SystemNotifier: NSObject, UNUserNotificationCenterDelegate {
             retentionTimer=t; RunLoop.main.add(t,forMode:.common)
         }
         deliver(id)
+    }
+    private func showSide(_ notice: UserNotice) {
+        finishSide(removeDelivered:true)
+        let id=UUID().uuidString
+        side=(id,notice)
+        if let r=NoticeRouting.retention(duration:notice.duration) {
+            let t=Timer(timeInterval:r,repeats:false) { [weak self] _ in
+                guard let self,self.side?.id == id else { return }
+                self.finishSide(removeDelivered:true)
+            }
+            sideTimer=t; RunLoop.main.add(t,forMode:.common)
+        }
+        deliverSide(id)
+    }
+    private func deliverSide(_ id: String) {
+        refreshPermission { [weak self] p in
+            guard let self,let cur=self.side,cur.id == id else { return }   // replaced meanwhile
+            switch NoticeRouting.delivery(p,alreadyRequested:self.requested) {
+            case .post,.postAndKeepInMenu: self.post(id,cur.notice,keepInMenu:false)
+            case .menuOnly:
+                // Kept in the menu only when no regular notice is there (that one stays; the menu item covers the prompt).
+                self.log("notice not shown as notification (permission=\(p.rawValue))\(self.current == nil ? ", kept in menu" : ""): \(cur.notice.title)")
+                if self.current == nil { self.onMenuFallback(cur.notice) }
+            case .requestThenPost:
+                self.requested=true
+                self.center?.requestAuthorization(options:[.alert]) { granted,error in
+                    DispatchQueue.main.async {
+                        self.log("notifications: authorization granted=\(granted) error=\(error.map{ "\($0)" } ?? "-")")
+                        self.deliverSide(id)
+                    }
+                }
+            }
+        }
+    }
+    private func finishSide(removeDelivered: Bool) {
+        sideTimer?.invalidate(); sideTimer=nil
+        guard let cur=side else { return }
+        side=nil
+        if removeDelivered { center?.removeDeliveredNotifications(withIdentifiers:[cur.id]) }
+        cur.notice.onDismiss?()
     }
     private func deliver(_ id: String) {
         refreshPermission { [weak self] p in
@@ -166,6 +215,7 @@ final class SystemNotifier: NSObject, UNUserNotificationCenterDelegate {
         DispatchQueue.main.async { [weak self] in self?.handle(id:id,action:action); completionHandler() }
     }
     func handle(id: String,action: String) {
+        if let cur=side,cur.id == id { return handleSide(cur.notice,action:action) }
         guard let cur=current,cur.id == id else {
             // From an earlier launch or already replaced: its buttons are stale, so never run them; a click opens the app.
             log("notice response for an old notification action=\(action)")
@@ -183,6 +233,23 @@ final class SystemNotifier: NSObject, UNUserNotificationCenterDelegate {
         default:
             finishCurrent(removeDelivered:true)
             if let kind=NoticeAction(identifier:action),let a=cur.notice.actions.first(where:{ $0.kind == kind }) {
+                log("notice action \(kind.rawValue)")
+                a.run()
+            } else { showMain() }
+        }
+    }
+
+    private func handleSide(_ notice: UserNotice,action: String) {
+        switch action {
+        case UNNotificationDismissActionIdentifier:
+            finishSide(removeDelivered:false)
+            notice.onUserDismiss?()
+        case UNNotificationDefaultActionIdentifier:
+            finishSide(removeDelivered:false)
+            (notice.open ?? showMain)()
+        default:
+            finishSide(removeDelivered:true)
+            if let kind=NoticeAction(identifier:action),let a=notice.actions.first(where:{ $0.kind == kind }) {
                 log("notice action \(kind.rawValue)")
                 a.run()
             } else { showMain() }

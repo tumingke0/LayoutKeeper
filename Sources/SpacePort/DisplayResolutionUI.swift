@@ -32,6 +32,8 @@ final class ResolutionController: ObservableObject {
     private(set) var modeGuard=SelfModeGuard()
     private let panel=ArrangementConfirmPanel()
     private var lastProbe: String?
+    /// Mode lists already written to the log this launch (`ResolutionProbe.modesSignature`).
+    private var listedModes=Set<String>()
     private var probeWork: DispatchWorkItem?
     @Published var profile=Prefs.resolutionProfile() { didSet { Prefs.save(profile,key:Prefs.resolutionProfileKey) } }
     /// An automatic switch is running (preview, check, permanent write): nothing else starts, windows wait for it.
@@ -234,6 +236,7 @@ final class ResolutionController: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline:.now()+delay,execute:w)
     }
     /// Read only: every public mode of every display into the diagnostics log, once per change of displays or modes.
+    /// 0.6.19: a display's full mode list only when its content was not written before this launch.
     func probe(reason: String) {
         let entries=DisplayArrangementIO.live().map { d in
             ResolutionProbe.Entry(id:d.id,key:d.key,builtIn:d.builtIn,current:DisplayModeIO.current(d.id),modes:DisplayModeIO.modes(d.id))
@@ -241,7 +244,8 @@ final class ResolutionController: ObservableObject {
         let sig=ResolutionProbe.signature(entries)
         guard sig != lastProbe else { return }
         lastProbe=sig
-        model?.logRestoreLines(ResolutionProbe.lines(entries,reason:reason))
+        model?.logRestoreLines(ResolutionProbe.lines(entries,reason:reason,listed:listedModes))
+        listedModes.formUnion(entries.map(ResolutionProbe.modesSignature))
     }
 }
 

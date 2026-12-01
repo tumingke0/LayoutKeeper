@@ -259,10 +259,18 @@ public enum ResolutionProbe {
     public static func signature(_ entries: [Entry]) -> String {
         entries.sorted{ $0.id<$1.id }.map{ "\($0.key)#\($0.id):\($0.current?.id ?? -1):\($0.modes.count)" }.joined(separator:"|")
     }
-    public static func lines(_ entries: [Entry],reason: String) -> [String] {
+    /// 0.6.19: what one display's mode list contains (not which mode is current). The full list is written once per
+    /// content; plugging the same monitor in again only writes its one-line summary.
+    public static func modesSignature(_ e: Entry) -> String {
+        e.key+"="+e.modes.sorted{ $0.id<$1.id }.map{ "\($0.id):\($0.spec.logText):\($0.usable)" }.joined(separator:",")
+    }
+    /// `listed`: `modesSignature`s already written (their mode list is not repeated).
+    public static func lines(_ entries: [Entry],reason: String,listed: Set<String>=[]) -> [String] {
         var out=["resolution-probe (\(reason)): \(entries.count) display(s), public CoreGraphics mode list"]
         for e in entries.sorted(by:{ $0.id<$1.id }) {
-            out.append("resolution-probe: display \(e.id) key=\(e.key) builtIn=\(e.builtIn) current=\(e.current.map{ "[\($0.id)] \($0.spec.logText)" } ?? "unknown") modes=\(e.modes.count) usable=\(e.modes.filter(\.usable).count)")
+            let known=listed.contains(modesSignature(e))
+            out.append("resolution-probe: display \(e.id) key=\(e.key) builtIn=\(e.builtIn) current=\(e.current.map{ "[\($0.id)] \($0.spec.logText)" } ?? "unknown") modes=\(e.modes.count) usable=\(e.modes.filter(\.usable).count)\(known ? " (mode list unchanged, not repeated)" : "")")
+            if known { continue }
             for m in e.modes.sorted(by:{ ($0.spec.pointWidth,$0.spec.pointHeight,$0.spec.pixelWidth,$0.spec.refreshRate,$0.id) > ($1.spec.pointWidth,$1.spec.pointHeight,$1.spec.pixelWidth,$1.spec.refreshRate,$1.id) }) {
                 out.append("resolution-probe:   [\(m.id)] \(m.spec.logText)\(m.usable ? "" : " not-for-desktop")\(m.id==e.current?.id ? " current" : "")")
             }

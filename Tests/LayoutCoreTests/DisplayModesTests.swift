@@ -160,6 +160,14 @@ final class DisplayModesTests: XCTestCase {
         var other=e; other.current=modes[0]
         XCTAssertNotEqual(ResolutionProbe.signature([e]),ResolutionProbe.signature([other]))
         XCTAssertEqual(ResolutionProbe.signature([e]),ResolutionProbe.signature([e]))
+        // 0.6.19: a mode list already written is not repeated; a new current mode alone does not change its content.
+        XCTAssertEqual(ResolutionProbe.modesSignature(e),ResolutionProbe.modesSignature(other))
+        let again=ResolutionProbe.lines([other],reason:"screens",listed:[ResolutionProbe.modesSignature(e)])
+        XCTAssertEqual(again.count,2)
+        XCTAssertTrue(again[1].contains("current=[1]") && again[1].hasSuffix("(mode list unchanged, not repeated)"))
+        var fewer=e; fewer.modes.removeLast()
+        XCTAssertNotEqual(ResolutionProbe.modesSignature(fewer),ResolutionProbe.modesSignature(e))
+        XCTAssertEqual(ResolutionProbe.lines([fewer],reason:"screens",listed:[ResolutionProbe.modesSignature(e)]).count,2+fewer.modes.count)
     }
 
     // MARK: 0.6.20 policy and connect decision
